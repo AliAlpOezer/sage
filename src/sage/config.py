@@ -99,6 +99,14 @@ class Settings:
     # The model that writes Cypher for the text2cypher strategy; "" = the generation model.
     text2cypher_model: str = ""
     text2cypher_max_rows: int = 50  # forced LIMIT on every LLM-written query (graph.md G12)
+    # LLM entity extraction for the graph-entity strategy (graph.md G13, G24).
+    extract_model: str = ""  # "" = the generation model
+    extract_max_tokens: int = 8000  # reasoning models think before the JSON starts
+    extract_batch: int = 4  # consecutive chunks of one page per extraction call
+    extract_concurrency: int = 2
+    extract_cache: str = "data/extractions.jsonl"
+    # Serve graph-entity from a graph whose extraction is incomplete. Off for scoring.
+    graph_entity_partial: bool = False
     # Which RetrievalStrategy answers: "vector" is the Qdrant flow below (dense,
     # optional BM25 + RRF, optional rerank); graph strategies register their own names.
     strategy: str = "vector"
@@ -138,6 +146,11 @@ class Settings:
     def resolved_text2cypher_model(self) -> str:
         """The model that writes Cypher for text2cypher, after defaulting."""
         return self.text2cypher_model or self.resolved_generation_model
+
+    @property
+    def resolved_extract_model(self) -> str:
+        """The model that extracts entities for graph-entity, after defaulting."""
+        return self.extract_model or self.resolved_generation_model
 
     @property
     def resolved_judge_model(self) -> str:
@@ -181,6 +194,13 @@ class Settings:
             graph_seed_k=int(os.getenv("SAGE_GRAPH_SEED_K", str(d.graph_seed_k))),
             text2cypher_model=os.getenv("SAGE_TEXT2CYPHER_MODEL", d.text2cypher_model),
             text2cypher_max_rows=int(os.getenv("SAGE_TEXT2CYPHER_MAX_ROWS", str(d.text2cypher_max_rows))),
+            extract_model=os.getenv("SAGE_EXTRACT_MODEL", d.extract_model),
+            extract_max_tokens=int(os.getenv("SAGE_EXTRACT_MAX_TOKENS", str(d.extract_max_tokens))),
+            extract_batch=int(os.getenv("SAGE_EXTRACT_BATCH", str(d.extract_batch))),
+            extract_concurrency=int(os.getenv("SAGE_EXTRACT_CONCURRENCY", str(d.extract_concurrency))),
+            extract_cache=os.getenv("SAGE_EXTRACT_CACHE", d.extract_cache),
+            graph_entity_partial=os.getenv("SAGE_GRAPH_ENTITY_PARTIAL", "").strip().lower()
+            in ("1", "true", "yes"),
             strategy=os.getenv("SAGE_STRATEGY", d.strategy),
             assembly_order=os.getenv("SAGE_ASSEMBLY_ORDER", d.assembly_order),
             sparse_retriever=os.getenv("SAGE_SPARSE_RETRIEVER", d.sparse_retriever),

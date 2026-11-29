@@ -32,6 +32,7 @@ from typing import Any
 import httpx
 
 from sage.config import Settings
+from sage.ports import ModelQuotaExhausted
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -46,11 +47,11 @@ log = logging.getLogger(__name__)
 _ROTATE_ON = frozenset({402, 429})
 
 
-class OpenRouterKeysExhausted(RuntimeError):
+class OpenRouterKeysExhausted(ModelQuotaExhausted):
     """Every configured OpenRouter key answered 429 to the same request."""
 
 
-class OpenRouterUpstreamLimited(RuntimeError):
+class OpenRouterUpstreamLimited(ModelQuotaExhausted):
     """The model's provider answered 429; it limits all callers, whatever the key."""
 
 

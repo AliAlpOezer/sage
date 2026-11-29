@@ -15,10 +15,11 @@
 """
 
 import asyncio
-from collections import defaultdict
-from collections.abc import Iterable, Mapping
 
-from sage.adapters.rrf import fuse
+from sage.adapters.graph_rank import (  # noqa: F401  (support: re-exported for tests)
+    rank,
+    support,
+)
 from sage.config import Settings
 from sage.factory import make_embedder, make_graph_store, register_strategy
 from sage.graph.current import check_build
@@ -45,8 +46,6 @@ from sage.models import Chunk, ScoredChunk
 WEIGHT_NEXT = 1.0
 WEIGHT_SECTION = 0.7
 WEIGHT_LINK = 0.4
-# Best-supported non-seed candidates that join the seeds in the final ranking.
-POOL = 50
 
 
 def _labels(node_type) -> str:
@@ -96,21 +95,6 @@ FETCH_QUERY = (
 )
 
 
-def support(
-    seeds: Mapping[str, float], edges: Iterable[tuple[str, str, float]]
-) -> dict[str, float]:
-    """Sum over seeds of (seed similarity x weight) for each `(seed, candidate, weight)` edge.
-
-    `edges` holds one row per (seed, candidate) pair, already reduced to its strongest
-    edge, so a candidate gains once per seed that reaches it, not once per path.
-    """
-    total: dict[str, float] = defaultdict(float)
-    for seed, candidate, weight in edges:
-        if candidate != seed:
-            total[candidate] += seeds[seed] * weight
-    return dict(total)
-
-
 @register_strategy("graph-local")
 class GraphLocalStrategy:
     def __init__(self, settings: Settings):
@@ -136,21 +120,7 @@ class GraphLocalStrategy:
                 "w_link": WEIGHT_LINK,
             },
         )
-        supported = support(
-            seeds, ((e["seed"], e["candidate"], e["weight"]) for e in edges)
-        )
-        similarity = {**{e["candidate"]: e["similarity"] for e in edges}, **seeds}
-
-        def by(signal: Mapping[str, float]):
-            return lambda c: (-signal.get(c, 0.0), -similarity[c], c)
-
-        reached = sorted((c for c in supported if c not in seeds), key=by(supported))
-        pool = [*seeds, *reached[:POOL]]
-        by_similarity = sorted(pool, key=by(similarity))
-        by_support = sorted(
-            (c for c in pool if supported.get(c, 0.0) > 0), key=by(supported)
-        )
-        fused = fuse([by_similarity, by_support])[:k]
+        fused = rank(seeds, edges, k)
 
         rows = {
             row["id"]: row

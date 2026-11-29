@@ -16,10 +16,9 @@ from neo4j.exceptions import AuthError, ClientError, ServiceUnavailable
 from sage.config import Settings
 from sage.factory import register_graph_store
 from sage.graph.schema import (
-    CHUNK,
-    CHUNK_VECTOR_INDEX,
     EMBEDDING,
     NODE_TYPES,
+    VECTOR_INDEXES,
     Edge,
     Node,
     NodeType,
@@ -108,29 +107,31 @@ class Neo4jStore:
         return self._run(query, params, RoutingControl.WRITE)
 
     def ensure_constraints(self) -> None:
-        for node_type in NODE_TYPES:
-            name = f"{node_type.label.lower()}_{node_type.key}"
+        # Build appears once per namespace with the same label and key: one constraint.
+        for label, key in dict.fromkeys((t.label, t.key) for t in NODE_TYPES):
+            name = f"{label.lower()}_{key}"
             self._write(
                 f"CREATE CONSTRAINT `{name}` IF NOT EXISTS "
-                f"FOR (n:`{node_type.label}`) REQUIRE n.`{node_type.key}` IS UNIQUE"
+                f"FOR (n:`{label}`) REQUIRE n.`{key}` IS UNIQUE"
             )
 
-    def ensure_vector_index(self, dimension: int) -> None:
+    def ensure_vector_index(self, node_type: NodeType, dimension: int) -> None:
+        index = VECTOR_INDEXES[node_type.label]
         existing = self.read(
             "SHOW VECTOR INDEXES YIELD name, options WHERE name = $name RETURN options",
-            {"name": CHUNK_VECTOR_INDEX},
+            {"name": index},
         )
         if existing:
             have = existing[0]["options"]["indexConfig"]["vector.dimensions"]
             if have != dimension:
                 raise RuntimeError(
-                    f"vector index {CHUNK_VECTOR_INDEX} holds {have}-dimensional vectors but the "
+                    f"vector index {index} holds {have}-dimensional vectors but the "
                     f"embedder returns {dimension}: drop the index and rebuild the graph"
                 )
             return
         self._write(
-            f"CREATE VECTOR INDEX `{CHUNK_VECTOR_INDEX}` IF NOT EXISTS "
-            f"FOR (c:`{CHUNK.label}`) ON (c.`{EMBEDDING}`) "
+            f"CREATE VECTOR INDEX `{index}` IF NOT EXISTS "
+            f"FOR (c:`{node_type.label}`) ON (c.`{EMBEDDING}`) "
             "OPTIONS {indexConfig: {`vector.dimensions`: $dimension, "
             "`vector.similarity_function`: 'cosine'}}",
             dimension=int(dimension),

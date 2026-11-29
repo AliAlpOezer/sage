@@ -1,6 +1,6 @@
 # Knowledge graph - design record
 
-Updated: 2026-11-18 · Status: structural graph built in AuraDB from a frozen snapshot; `graph-local` and `text2cypher` built, not yet scored · Owner of open calls: Alp
+Updated: 2026-11-29 · Status: structural graph built in AuraDB from a frozen snapshot; `graph-local` and `text2cypher` built, not yet scored; `graph-entity` built, extraction started (11 of 4,797 chunks), not loaded · Owner of open calls: Alp
 
 Self-contained: everything needed for graph work is in this file.
 
@@ -45,6 +45,12 @@ decided or evidence exists), `provisional` (my call, open to Alp), `open` (waiti
 | G21 | What does `text2cypher` hand the generator? | One excerpt: the query and its rows | provisional |
 | G22 | How does `text2cypher` recover from a bad query? | One correction, then an honest miss | provisional |
 | G23 | Which model writes the Cypher? | The generation model, settable | provisional |
+| G24 | How many chunks per extraction call? | Up to 4 consecutive chunks of one page | provisional |
+| G25 | What may the extractor emit? | 7 closed entity types, free-text predicates | provisional |
+| G26 | When are two extracted entities one? | Same normalized name | provisional |
+| G27 | What does `graph-entity` seed from? | Its own Passage copies of the chunks | provisional |
+| G28 | How does `graph-entity` expand and rank? | G20's recipe over entity edges | provisional |
+| G29 | How is a partial extraction kept out of a score? | Coverage on the Build node, refused | provisional |
 
 ### G1 · Fuse the graph into RRF, or keep strategies separate?
 Chosen: separate. Each strategy (vector, hybrid, hybrid+rerank, each graph strategy) runs
@@ -167,6 +173,13 @@ version), a separate step loads the cache into Neo4j. Same pattern as resumable
 scoring. Rejected: extract-and-write in one pass (a quota stop mid-run leaves a
 half graph you cannot tell from a full one).
 
+Built 2026-11-29 (`sage/graph/extract.py`): one JSON line per chunk in
+`data/extractions.jsonl` (gitignored), keyed by (chunk id, text sha256, model, prompt
+version); the last line per key wins, a torn last line is skipped, a failed record is
+retried on the next run. A quota refusal is retried after 60 s and 120 s (per-minute
+limits clear), then the run stops; five failed calls in a row also stop it. Loading is
+`python -m sage.graph.build extracted`.
+
 ### G14 · Where does community detection run? (open, decide at `graph-global`)
 Options: an Aura Graph Analytics session (free, 2 GB, 4 h) or local `igraph`/`leidenalg`
 on the exported edge list (no session limits; the graph is small).
@@ -283,6 +296,81 @@ Rejected: a code-tuned model by default (a second quota to manage before any bas
 Other path wins when: the scorecard shows the model's queries, not the graph, are the
 weak point; then a stronger Cypher writer is the next variant.
 
+### G24 · How many chunks per extraction call?
+Chosen: up to `SAGE_EXTRACT_BATCH` (default 4) consecutive chunks of one page per call,
+numbered in the prompt; the reply is split back into one record per chunk, and a chunk
+missing from the reply is a failed record.
+Why: 4,797 calls at the free tier's 1,000 requests a day is five days; batches of four
+make it about 1,200 calls. Neighbouring chunks of one page also tell the model what
+"it" or "this class" refers to. Measured 2026-11-29 with
+`nvidia/nemotron-3.5-super-vl:free`: 3 calls, 11 chunks, about 35 s a call; the 8
+chunks with content gave 4-15 entities and 3-12 relations each, the 3 boilerplate
+chunks (docs-index banner, edit-on-GitHub footer) correctly gave none.
+Rejected: one call per chunk (five days); a whole page per call (long pages overrun the
+output, one bad reply loses the page).
+Other path wins when: the model has no daily cap (a paid model); then one call per
+chunk isolates failures and cannot credit an entity of excerpt 2 to excerpt 3.
+
+### G25 · What may the extractor emit?
+Chosen: entities typed from a closed set of seven (`class`, `function`, `parameter`,
+`module`, `product`, `integration`, `concept`; anything else becomes `concept`) with a
+one-sentence description; relations only between entities of the same excerpt, with a
+free-text lower_snake_case predicate stored as a property on one `RELATED` edge per
+entity pair. At most 15 of each per excerpt. Prompt version `entities-v1`.
+Why: a closed type set keeps the graph queryable ("Class" and "Python class" would
+split one kind); a predicate list cannot anticipate the docs' relations, and a
+relationship type made from LLM text would put model output into query text (the
+adapter only places schema names there).
+Rejected: open types; one relationship type per predicate.
+Other path wins when: a text2cypher over the extracted graph needs typed relations;
+then a closed predicate list pays for its lost recall.
+
+### G26 · When are two extracted entities one?
+Chosen: when their names normalize alike: case folded, backticks and a trailing `()`
+dropped, runs of `_`, `-` and spaces made one space (`create_agent()` =
+`Create-Agent`). The type is not part of the key; the most frequent spelling and type
+win, the first description is kept.
+Why: deterministic and free, and documentation names things consistently.
+Rejected: merging by embedding similarity or by an LLM (cost, nondeterminism, and near
+neighbours such as `ChatOpenAI` / `ChatAnthropic` would merge).
+Other path wins when: one thing goes by many names (people, companies, abbreviations).
+
+### G27 · What does `graph-entity` seed from?
+Chosen: its own `(:Passage:Extracted)` copy of every chunk (same id and text, G16),
+embedded through the `Embedder` port (a rebuild embeds nothing again; the first costs
+cents) with its own vector index `passage_embedding`.
+Why: with the same seeds as `graph-local`, the two strategies differ only in their
+edges, so a gap between them is the extracted graph's. A copy keeps G11: no query
+reads the structural namespace.
+Rejected: seeding from entity-description embeddings (LightRAG's local mode; changes
+seeding and edges at once); seeding from the structural `Chunk` nodes (crosses
+namespaces).
+Other path wins when: questions name entities rather than paraphrase passages; entity
+seeding is then worth its own variant.
+
+### G28 · How does `graph-entity` expand and rank?
+Chosen: one hop through entities. A passage sharing an entity mentioned in m passages
+weighs 1/sqrt(m); a passage mentioning an entity the LLM related to one of the seed's
+weighs 0.5/sqrt(m). Entities mentioned in more than 200 passages are not walked
+(weight under 0.07 anyway; they would multiply the rows). Support and RRF ranking are
+G20's, in shared code (`adapters/graph_rank.py`).
+Why: same recipe, other graph (G27). The related hop is the strategy's claim: it
+connects passages the docs never link. It weighs less than a shared mention because
+the relation is the model's assertion, while the mention is in both texts.
+Rejected: as G20 (tuned sum, PageRank); walking hubs (the rows multiply).
+Other path wins when: as G20.
+
+### G29 · How is a partial extraction kept out of a score?
+Chosen: `sage.graph.build extracted` refuses a cache that does not cover every chunk
+unless `--partial`; the extracted Build node records `chunks_total`,
+`chunks_extracted`, `extract_model` and `prompt_version`; `graph-entity` refuses a
+partial graph unless `SAGE_GRAPH_ENTITY_PARTIAL=1`, and refuses one extracted by
+another model or prompt version than the settings name, so the run header tells the
+truth.
+Why: G13's reason for the cache: a half graph must be told apart from a full one.
+Rejected: load whatever is cached (a quota stop would be scored).
+Other path wins when: never for a score; partial builds are for development.
+
 ## Invariants
 
 1. Strategies are independent: each answers from its own store; none calls another or
@@ -298,7 +386,8 @@ weak point; then a stronger Cypher writer is the next variant.
    nodes from an older build pruned after a successful build, never hand-edited.
    Enforced by: uniqueness constraints, `build_id` prune, a test that two builds match.
 5. Every LLM-derived node and edge carries provenance (chunk id, model, prompt version).
-   Enforced by: the loader refuses records without it.
+   Enforced by: `sage/graph/entities.py` raises `MissingProvenance` for a record, or a
+   derived node or edge, without `chunk_ids`, `model` and `prompt_version`.
 6. LLM-written Cypher can never write. Enforced by: G12, tested.
 7. Every fork gets a decision node here before code that depends on it merges.
    Enforced by: PR review (process, not code).
@@ -374,6 +463,23 @@ Dependency direction: builders and strategies depend on the schema module and th
   search, which is where `graph-local` and the vector arms should win.
 - Not built: a live-Neo4j test of a second build and of pruning (both are tested
   against the in-memory fake only).
+
+## Built (2026-11-29, branch `graph-entity`)
+
+- `graph-entity` (G24-G29): extractor `sage/graph/extract.py`, records-to-graph
+  `sage/graph/entities.py`, loader `sage.graph.build extracted`, strategy
+  `adapters/graph_entity.py`, eval variant `graph-entity`. The ranking moved to
+  `adapters/graph_rank.py`, shared with `graph-local` (behaviour unchanged).
+  `GraphStore.ensure_vector_index` now takes the node type. 175 tests pass.
+- Extracted schema: `(:Passage:Extracted)-[:HAS_ENTITY]->(:Entity:Extracted)-[:RELATED
+  {predicates, chunk_ids}]->(:Entity:Extracted)`, plus `(:Build:Extracted)`. Entity
+  properties: `name`, `type`, `description`, `mentions`, `chunk_ids`, `model`,
+  `prompt_version`.
+- Live 2026-11-29: 3 extraction calls (11 chunks, G24); a `--partial` load (10.6 min,
+  nearly all of it embedding 4,797 passages; a rebuild embeds nothing); one
+  `graph-entity` query (3.3 s). A paused Aura Free instance's host does not resolve
+  (NXDOMAIN), which reads like a deleted one: check the console first.
+- Not built: a text2cypher over the extracted graph; `graph-global` (G14).
 
 ## Open questions
 
