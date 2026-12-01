@@ -53,6 +53,7 @@ def _unchanged(markdown: str) -> str:
 @dataclass(frozen=True)
 class DocSource:
     name: str
+    title: str = ""  # how the product is named to a reader, e.g. in the answer prompt
     sitemaps: tuple[str, ...] = ()
     prefixes: tuple[str, ...] = ()  # which sitemap entries are in scope
     pages: tuple[str, ...] = ()  # explicit page URLs, for a site without a sitemap
@@ -91,11 +92,13 @@ SOURCES: dict[str, DocSource] = {
         # eval collection was built from it as served.
         DocSource(
             name="langchain",
+            title="LangChain",
             sitemaps=("https://docs.langchain.com/sitemap.xml",),
             prefixes=("https://docs.langchain.com/oss/python/",),
         ),
         DocSource(
             name="langfuse",
+            title="Langfuse",
             sitemaps=("https://langfuse.com/sitemap.xml",),
             prefixes=(
                 "https://langfuse.com/docs",
@@ -106,6 +109,7 @@ SOURCES: dict[str, DocSource] = {
         ),
         DocSource(
             name="qdrant",
+            title="Qdrant",
             sitemaps=("https://qdrant.tech/sitemap.xml",),
             prefixes=("https://qdrant.tech/documentation/",),
             md_suffix="/index.md",
@@ -114,6 +118,7 @@ SOURCES: dict[str, DocSource] = {
         # Neo4j has no site-wide docs sitemap: each manual publishes its own.
         DocSource(
             name="neo4j",
+            title="Neo4j",
             sitemaps=tuple(f"https://neo4j.com/docs/{m}/sitemap.xml" for m in _NEO4J_MANUALS),
             prefixes=tuple(f"https://neo4j.com/docs/{m}/" for m in _NEO4J_MANUALS),
             md_suffix=None,
@@ -124,6 +129,7 @@ SOURCES: dict[str, DocSource] = {
         # The GraphRAG package docs are a Sphinx site on neo4j.com: no sitemap, seven pages.
         DocSource(
             name="neo4j-graphrag",
+            title="Neo4j GraphRAG for Python",
             pages=(_NEO4J_GRAPHRAG, *(f"{_NEO4J_GRAPHRAG}{p}.html" for p in _NEO4J_GRAPHRAG_PAGES)),
             md_suffix=None,
             clean=clean_sphinx,
@@ -132,6 +138,7 @@ SOURCES: dict[str, DocSource] = {
         ),
         DocSource(
             name="ragas",
+            title="Ragas",
             sitemaps=("https://docs.ragas.io/sitemap.xml",),
             prefixes=("https://docs.ragas.io/en/stable/",),
             md_suffix="/index.md",

@@ -30,6 +30,7 @@ import pandas as pd
 from ragas import EvaluationDataset, SingleTurnSample, evaluate
 
 from sage import ingest as ingest_mod
+from sage.adapters.chat_generator import ANSWER_PROMPT_VERSION
 from sage.config import Settings
 from sage.evals.abstention import judge_abstention
 from sage.evals.dataset import load_triples
@@ -149,7 +150,8 @@ def _run_dir(name: str) -> Path:
 def phase_generate(name: str, settings: Settings) -> None:
     triples = load_triples(RAGSET)
     answers_path = _run_dir(name) / "answers.jsonl"
-    model = settings.resolved_generation_model
+    # The generator is the model plus its answer prompt: either change makes new answers.
+    model = f"{settings.resolved_generation_model} ({ANSWER_PROMPT_VERSION})"
     cached = _read_jsonl(answers_path)
     # Answers from another generator or another corpus are not comparable across
     # variants: drop them (git keeps the old file) so every arm shares both.
