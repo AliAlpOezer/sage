@@ -191,8 +191,12 @@ learning trail.
 - Measured on that first trace (vector, BM25 + Cohere, Qdrant Cloud `tech-docs`):
   `sparse-search` took 6.5 s of 8.9 s retrieval, 15.8 s total; likely the per-process
   BM25 rebuild (Next up 4). Re-measure on a warm API process before acting on it.
-- Open: commit this branch and open a PR stacked on #4 (`graph-entity`) - waiting on
-  Alp's go. Not yet run: a real eval generate + score with tracing on.
+- PR #4 merged 2026-12-01; this branch is PR #5 against master. Traced eval run
+  `hybrid-rerank` (all 36 regenerated, nemotron free generator and judge, snapshot
+  `langchain-2026-11-16`): faithfulness 0.937, relevancy 0.802, precision 0.899, recall
+  0.776, source page 17/22. Langfuse session `eval:hybrid-rerank` holds 36 traces and
+  all 124 scores (22 x 5 + 14 abstention), checked through the scores API. The run used
+  `SAGE_QDRANT_PATH=C:/Users/alial/dev/sage/data/qdrant`: a worktree has no `data/`.
 - Elsewhere: `../advocate-data` claim `skill.graph_rag_tracing.handson` still says
   Langfuse is study-level; updating it is Alp's call.
 
