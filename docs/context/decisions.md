@@ -3,6 +3,20 @@
 One entry per settled decision, newest first — stops an agent from cheerfully
 re-proposing something already rejected.
 
+### Tracing is a `Tracer` port with a Langfuse adapter
+Date: 2026-12-01 · Status: settled · revisit-if self-hosting or a second backend is wanted
+Each `service.answer` call is one trace: retrieval steps (embed, dense, BM25, RRF,
+rerank, every Neo4j read) and the LLM call with token usage, cost and the upstream model
+OmniRoute or OpenRouter picked. Eval answers keep their `trace_id` and the score phase
+puts each RAGAS metric, `source_hit` and the abstention verdict on that trace; one eval
+run is one Langfuse session (`eval:<variant>`). On by itself when both
+`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set; `SAGE_TRACER=none` forces it off.
+Only `trace()` starts a record: steps outside a trace record nothing, so ingestion and
+entity extraction never flood the trace store. Rejected: the SDK's `@observe` decorator
+on every function (imports the SDK across the codebase, breaking the adapter boundary);
+LangSmith (tied to LangChain, which the pipeline deliberately does not use); the
+Langfuse LangChain callback on the RAGAS judge (traces the judge's internals, not Sage).
+
 ### The app serves hybrid (BM25 + dense, RRF) plus Cohere rerank
 Date: 2026-11-15 · Status: settled (Alp) · revisit-if `hybrid-rerank` scores below
 `rerank-cohere` on the same generator and judge

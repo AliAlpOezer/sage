@@ -1,6 +1,6 @@
 # Status - sage
 
-Last updated: 2026-11-29
+Last updated: 2026-12-01
 
 ## Current focus
 
@@ -178,6 +178,23 @@ learning trail.
   `$env:SAGE_SNAPSHOT='langchain-2026-11-16'; uv run python -m sage.graph.extract`
   then `uv run python -m sage.graph.build extracted`, then add `'graph-entity'` to the
   eval loop.
+
+## State 2026-12-01 (branch `langfuse-tracing`, from `graph-entity`)
+
+- Langfuse tracing (`decisions.md`, "Tracing is a `Tracer` port"). 187 tests pass, ruff
+  check clean. Verified live against a local OTLP capture server standing in for
+  Langfuse: one real `sage.ask` per strategy (`vector` with BM25 + Cohere, and
+  `graph-local`) produced one trace each with the expected step tree, usage and cost;
+  query vectors appear as `<vector of 1536>`. Verified in Langfuse Cloud (EU) the same
+  day: `auth_check()` true, one real `sage.ask` stored all 8 observations. Keys are in
+  `.env` of both `../sage` and this worktree (`../sage-langfuse`).
+- Measured on that first trace (vector, BM25 + Cohere, Qdrant Cloud `tech-docs`):
+  `sparse-search` took 6.5 s of 8.9 s retrieval, 15.8 s total; likely the per-process
+  BM25 rebuild (Next up 4). Re-measure on a warm API process before acting on it.
+- Open: commit this branch and open a PR stacked on #4 (`graph-entity`) - waiting on
+  Alp's go. Not yet run: a real eval generate + score with tracing on.
+- Elsewhere: `../advocate-data` claim `skill.graph_rag_tracing.handson` still says
+  Langfuse is study-level; updating it is Alp's call.
 
 ## Alp's goals, 2026-11-29 (in this order)
 
