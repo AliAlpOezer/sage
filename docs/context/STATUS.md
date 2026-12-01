@@ -191,10 +191,39 @@ learning trail.
    to `langchain-2026-11-16`); whether LLM extraction covers all ~24k chunks (about 6,000
    free calls, a week of quota) or structural only for the new sites; AuraDB Free
    limits (200k nodes, 400k relationships; today ~15k nodes).
+   Alp, 2026-11-29 (later): if the multi-source graph is built, it is ONE structural
+   graph at a time, rebuilt to swap between the eval snapshot and the showcase snapshot
+   (strategies already refuse a mismatched Build node). Rejected: a second label-isolated
+   graph (big refactor), one shared graph with eval filters (text2cypher cannot be
+   filtered, hub-symbol weights shift). Extraction scope for new sites: undecided.
+   Then deprioritized: the showcase may be LangChain-only for now; no big LLM-call jobs
+   without telling Alp the call count first.
 3. Showcase setup of sage + atlas (`../atlas`, Next.js UI over `POST /ask`): served
    strategy choice, run instructions, demo flow.
 4. Atlas frontend: a slowly revolving 3D sphere behind/around the question box so the
    page does not look empty. Atlas is its own repo: read its AGENTS.md first.
+
+- 2026-11-29: Qdrant Cloud cluster unreachable (no HTTP reply; likely suspended after a
+  week idle), so the served vector strategies fail; graph-local (AuraDB) serves fine.
+  Alp resumed it the same day (24,218 points, green); vector serving verified via atlas.
+  Atlas `.env.local` now holds `OPENROUTER_API_KEY` (= sage key 2; key 1 is out of free
+  daily requests) and `SAGE_API_URL`; atlas chat verified with a calculator tool call.
+
+- 2026-11-29: answer prompt fixed for off-topic/meta questions (Alp: "what is the sun"
+  got an essay about emojis in the excerpts). Uncommitted, in worktree `../sage-served`
+  (branch `served-prompt`), kept out of this tree so the running eval loop's remaining
+  arms keep one prompt. Prompt `answer-v2`: names the corpus scope (snapshot's sources,
+  else `SAGE_SOURCES`, via new `DocSource.title`), one-line decline, brief redirect with
+  example questions for chit-chat; the harness answer cache now keys on
+  `<model> (answer-v2)`, so merging it makes every arm regenerate. 178 tests pass.
+
+- 2026-12-01: the answer-v1 eval loop had stopped on 2026-11-29 at 22:32 (no process
+  left): baseline, hybrid, rerank-cohere fully scored; hybrid-rerank scored, no
+  scorecard; graph-local 14 of 36 scores. Outputs committed as the last v1 record.
+  `served-prompt` committed and rebased onto master; worktrees `../sage-served` and
+  `../sage-langfuse` removed (`langfuse-tracing` stays a branch, PR #5 open). One
+  checkout again. Next: merge `served-prompt`, re-run evals under answer-v2 (tell Alp
+  the LLM call count first).
 
 ## Blocked
 
