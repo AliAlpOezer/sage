@@ -15,7 +15,9 @@ so every step is visible and can be measured on its own.
   gain in the evals (context precision 0.66 to 0.90).
 - **Knowledge graph on Neo4j**: the docs' structure (pages, headings, passages, links,
   code symbols) as a graph, searched with one-hop expansion (`graph-local`) or with
-  LLM-written Cypher queries (`text2cypher`, GraphRAG style).
+  LLM-written Cypher queries (`text2cypher`, GraphRAG style); plus a second graph of
+  LLM-extracted entities and relations (`graph-entity`), to test whether paying for
+  extraction beats the free structure.
 - **Evaluated with RAGAS**: 36 hand-labeled questions, faithfulness, relevancy,
   precision and recall per variant, plus a check that sage declines what the docs
   cannot answer.
@@ -65,7 +67,7 @@ pipeline.
 | `SparseRetriever`   | Keyword search                            | `bm25`                                    |
 | `Reranker`          | Re-scores candidates with a cross-encoder | `cohere`, `bge`                           |
 | `GraphStore`        | Reads and writes the knowledge graph      | `neo4j` (AuraDB Free)                     |
-| `RetrievalStrategy` | Turns a question into ranked passages     | `vector`, `graph-local`, `text2cypher`    |
+| `RetrievalStrategy` | Turns a question into ranked passages     | `vector`, `graph-local`, `graph-entity`, `text2cypher` |
 | `Generator`         | Writes the answer                         | `openrouter`, `omniroute`                 |
 
 ## Retrieval strategies
@@ -80,6 +82,10 @@ passages. Each strategy stands on its own and is selected with `SAGE_STRATEGY`.
   through the knowledge graph: neighbouring passages, the rest of the section, linked
   pages, and passages that mention the same API symbol. A passage that several good
   starting points lead to ranks higher, which is what a question spanning two pages needs.
+- **`graph-entity`**. The same walk as `graph-local`, over a different graph: an LLM
+  read every passage once and listed the classes, functions, products and concepts it
+  names, and how they relate. Passages that share an entity, or mention entities the
+  LLM related, are one hop apart even when the docs never link them.
 - **`text2cypher`**. An LLM writes a Cypher query against the graph. A guard rejects
   anything that writes, the query runs read-only with a row cap, and one retry fixes
   errors. Built for counting and listing questions ("which pages mention X?"), not for
@@ -175,6 +181,17 @@ SAGE_SNAPSHOT=langchain-2026-11-16 uv run python -m sage.graph.build
 SAGE_STRATEGY=graph-local uv run python -m sage.ask "..."
 ```
 
+The `graph-entity` strategy needs the extracted graph too. Extraction calls the LLM
+once per four passages (about 1,200 calls) and caches every result on disk, so it can
+stop at a quota limit and continue later. Repeat the first command until it reports
+complete:
+
+```sh
+SAGE_SNAPSHOT=langchain-2026-11-16 uv run python -m sage.graph.extract
+SAGE_SNAPSHOT=langchain-2026-11-16 uv run python -m sage.graph.build extracted
+SAGE_STRATEGY=graph-entity uv run python -m sage.ask "..."
+```
+
 A snapshot freezes the crawled pages on disk, so the vector index and the graph are
 built from exactly the same text. The graph refuses to answer if it was built from a
 different snapshot or embedding model.
@@ -188,7 +205,7 @@ default and a short explanation. The ones you are most likely to change:
 | ---------------------- | ---------------- | ------------------------------------------------- |
 | `OPENROUTER_API_KEY_1` | (required)       | More keys (`_2`, `_3`, ...) rotate on rate limits |
 | `SAGE_GENERATOR`       | `omniroute`      | `openrouter`, or a local OmniRoute gateway        |
-| `SAGE_STRATEGY`        | `vector`         | `vector`, `graph-local`, `text2cypher`            |
+| `SAGE_STRATEGY`        | `vector`         | `vector`, `graph-local`, `graph-entity`, `text2cypher` |
 | `SAGE_SPARSE_RETRIEVER`| `none`           | `bm25` turns on hybrid search                     |
 | `SAGE_RERANKER`        | `none`           | `cohere` (needs `COHERE_API_KEY`)                 |
 | `SAGE_SOURCES`         | `langchain`      | Comma-separated doc sites to index                |

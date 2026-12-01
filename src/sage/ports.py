@@ -113,8 +113,9 @@ class GraphStore(Protocol):
         """Create the uniqueness constraint of every schema node type, if missing."""
         ...
 
-    def ensure_vector_index(self, dimension: int) -> None:
-        """Create the chunk vector index, or raise if one exists with another dimension."""
+    def ensure_vector_index(self, node_type: NodeType, dimension: int) -> None:
+        """Create the vector index over `node_type`'s embeddings, or raise if one exists
+        with another dimension."""
         ...
 
     def keys(self, node_type: NodeType, where: Mapping[str, Any]) -> set[str]:
@@ -146,6 +147,10 @@ class Generator(Protocol):
     def generate(self, question: str, context: Sequence[ScoredChunk]) -> str:
         """Answer the question grounded only in the given context chunks."""
         ...
+
+
+class ModelQuotaExhausted(RuntimeError):
+    """A model provider refused a call for quota or rate limit; waiting, not retrying, helps."""
 
 
 @runtime_checkable

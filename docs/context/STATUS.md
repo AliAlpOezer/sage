@@ -1,6 +1,6 @@
 # Status - sage
 
-Last updated: 2026-11-18
+Last updated: 2026-11-29
 
 ## Current focus
 
@@ -152,6 +152,49 @@ learning trail.
 - Next build step: `graph-entity` (G10: LLM extraction into its own namespace, G11, G13).
 - 2026-11-18: graph work committed (`e604113`), README rewritten for newcomers, graph
   knobs added to `.env.example`; branch `graph-design` pushed, PR #3 open to master; repo made public (Alp, 2026-11-18).
+  PR #3 merged to master (checked 2026-11-29).
+
+## State 2026-11-29 (branch `graph-entity`, from master)
+
+- `graph-entity` built (decisions G24-G29 in `graph.md`): `python -m sage.graph.extract`
+  (resumable LLM extraction into `data/extractions.jsonl`), `python -m sage.graph.build
+  extracted` (loads it into the `Extracted` namespace), strategy and eval variant
+  `graph-entity`. 175 tests pass, ruff clean on every touched file.
+- Live: 3 extraction calls (11 of 4,797 chunks) with the nemotron free model, output
+  checked by hand. Loader and strategy queries are not yet run live: **AuraDB's host
+  does not resolve (NXDOMAIN) on 2026-11-29**: Alp confirmed it was paused (a paused Aura
+  instance's host stops resolving); resumed 2026-11-29, structural graph intact.
+  Verified live: `sage.graph.build extracted --partial` (10.6 min, almost all embedding
+  4,797 passages; Build node records 11 of 4,797 extracted, 79 HAS_ENTITY, 53 RELATED)
+  and one `graph-entity` query with `SAGE_GRAPH_ENTITY_PARTIAL=1` (3.3 s, sensible
+  top 5). That partial build stays in AuraDB; the strategy refuses it without the flag.
+  Nothing committed yet.
+  Needs Alp: resume it at https://console.neo4j.io, or recreate it (then
+  `SAGE_SNAPSHOT=langchain-2026-11-16 uv run python -m sage.graph.build` again).
+  `graph-local` and `text2cypher` cannot be scored until then either.
+- Extraction needs about 1,200 more calls (~35 s each, two at a time): run it in a plain
+  terminal, repeat until it says complete. It shares the free daily request quota with
+  the eval loop, so run it after the evals or on another day:
+  `$env:SAGE_SNAPSHOT='langchain-2026-11-16'; uv run python -m sage.graph.extract`
+  then `uv run python -m sage.graph.build extracted`, then add `'graph-entity'` to the
+  eval loop.
+
+## Alp's goals, 2026-11-29 (in this order)
+
+1. Eval loop: started 2026-11-29 by Claude in a separate minimized pwsh window (survives
+   Claude Code), all six arms on snapshot `langchain-2026-11-16`, log
+   `data/eval-loop-2026-11-29.log`. Done when `evals/runs/compare.md` shows six rows
+   with that snapshot. If it died, rerun the same loop; each arm resumes.
+2. Graph over the other doc sources (RAGAS, Neo4j, Langfuse, Qdrant, ...) for the
+   GraphRAG showcase. Open design forks (need graph.md nodes before code): a new
+   multi-source snapshot vs extending G8's LangChain-only one (evals must stay pinned
+   to `langchain-2026-11-16`); whether LLM extraction covers all ~24k chunks (about 6,000
+   free calls, a week of quota) or structural only for the new sites; AuraDB Free
+   limits (200k nodes, 400k relationships; today ~15k nodes).
+3. Showcase setup of sage + atlas (`../atlas`, Next.js UI over `POST /ask`): served
+   strategy choice, run instructions, demo flow.
+4. Atlas frontend: a slowly revolving 3D sphere behind/around the question box so the
+   page does not look empty. Atlas is its own repo: read its AGENTS.md first.
 
 ## Blocked
 

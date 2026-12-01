@@ -7,13 +7,18 @@ import pytest
 from sage import snapshot
 from sage.adapters.chunkers import RecursiveChunker
 from sage.config import Settings
-from sage.graph.build import build
+from sage.graph.build import IncompleteExtraction, build, build_extracted
+from sage.graph.extract import PROMPT_VERSION, Record, corpus_chunks, text_hash
 from sage.graph.schema import (
     BUILD,
     CHUNK,
     EMBEDDING,
     EMBEDDING_MODEL,
+    ENTITY,
+    EXTRACTED,
     PAGE,
+    PASSAGE,
+    PROVENANCE,
     STRUCTURAL,
     SYMBOL,
 )
@@ -36,15 +41,15 @@ class InMemoryGraphStore:
         self.nodes: dict[tuple[str, str], dict] = {}
         self.edges: dict[tuple[str, str, str, str, str], dict] = {}
         self.namespaces: dict[tuple[str, str], str] = {}
-        self.vector_dimension: int | None = None
+        self.vector_dimensions: dict[str, int] = {}
         self.constraints = False
 
     def ensure_constraints(self):
         self.constraints = True
 
-    def ensure_vector_index(self, dimension):
-        assert self.vector_dimension in (None, dimension)
-        self.vector_dimension = dimension
+    def ensure_vector_index(self, node_type, dimension):
+        assert self.vector_dimensions.get(node_type.label, dimension) == dimension
+        self.vector_dimensions[node_type.label] = dimension
 
     def keys(self, node_type, where):
         return {
@@ -76,7 +81,12 @@ class InMemoryGraphStore:
         stale_edges = [
             k
             for k, props in self.edges.items()
-            if props["build_id"] != build_id or k[1:3] not in self.nodes or k[3:5] not in self.nodes
+            if k[1:3] not in self.nodes
+            or k[3:5] not in self.nodes
+            or (
+                props["build_id"] != build_id
+                and self.namespaces[k[1:3]] == namespace == self.namespaces[k[3:5]]
+            )
         ]
         for key in stale_edges:
             del self.edges[key]
@@ -161,7 +171,7 @@ def test_build_writes_the_structure_with_embeddings_and_provenance(snapshots):
     assert counts["chunks"] == len(chunks) == counts["embedded"]
     assert all(c[EMBEDDING] == [float(len(c["text"])), 1.0] for c in chunks)
     assert all(c[EMBEDDING_MODEL] == "test-embedder" for c in chunks)
-    assert store.vector_dimension == 2
+    assert store.vector_dimensions == {"Chunk": 2}
     assert (PAGE.label, TOOLS_URL) in store.nodes and (SYMBOL.label, "ToolMessage") in store.nodes
     assert ("LINKS_TO", PAGE.label, AGENTS_URL, PAGE.label, TOOLS_URL) in store.edges
     record = store.nodes[(BUILD.label, STRUCTURAL)]
@@ -263,3 +273,115 @@ def test_snapshot_id_ignores_page_order():
 
     assert snapshot.snapshot_id((a, b)) == snapshot.snapshot_id((b, a))
     assert snapshot.snapshot_id((a, b)) != snapshot.snapshot_id((a, replace(b, sha256="3")))
+
+
+# --- the extracted namespace -------------------------------------------------
+EXTRACT_MODEL = "extract-model"
+
+
+def _write_cache(path, settings, skip=0):
+    """A cache with ok records for every chunk of the snapshot but the last `skip`."""
+    items = corpus_chunks(snapshot.load_snapshot(settings.snapshot), RecursiveChunker(settings))
+    lines = []
+    for _, chunk in items[: len(items) - skip]:
+        names = ["create_agent", "ToolMessage"] if "Tools" in chunk.title else ["create_agent", "tools"]
+        lines.append(
+            vars(
+                Record(
+                    chunk.id,
+                    text_hash(chunk.text),
+                    EXTRACT_MODEL,
+                    PROMPT_VERSION,
+                    tuple({"name": n, "type": "class", "description": n} for n in names),
+                    ({"source": names[0], "target": names[1], "predicate": "uses"},),
+                )
+            )
+        )
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    return items
+
+
+def _extracted_settings(cache, name="two-pages"):
+    return replace(_settings(name), extract_model=EXTRACT_MODEL, extract_cache=str(cache))
+
+
+def _build_extracted(store, settings, build_id="e1", partial=False):
+    return asyncio.run(
+        build_extracted(
+            settings, store, RecursiveChunker(settings), CountingEmbedder(), build_id, partial=partial
+        )
+    )
+
+
+def test_extracted_build_holds_the_structural_chunk_ids_with_provenance(snapshots, tmp_path):
+    settings = _extracted_settings(tmp_path / "cache.jsonl")
+    items = _write_cache(tmp_path / "cache.jsonl", settings)
+    store = InMemoryGraphStore()
+    _build(store)
+
+    counts = _build_extracted(store, settings)
+
+    passages = {key for (label, key) in store.nodes if label == PASSAGE.label}
+    chunks = {key for (label, key) in store.nodes if label == CHUNK.label}
+    assert passages == chunks == {c.id for _, c in items}
+    assert counts["extracted"] == counts["chunks"] == len(items)
+    assert store.vector_dimensions == {"Chunk": 2, "Passage": 2}
+    agent = store.nodes[(ENTITY.label, "create agent")]
+    assert agent["mentions"] == len(items) and agent["model"] == EXTRACT_MODEL
+    llm_edges = [p for k, p in store.edges.items() if k[0] in ("HAS_ENTITY", "RELATED")]
+    assert llm_edges and all(all(p.get(n) for n in PROVENANCE) for p in llm_edges)
+    record = store.nodes[(BUILD.label, EXTRACTED)]
+    assert (record["chunks_total"], record["chunks_extracted"]) == (len(items), len(items))
+    assert record["extract_model"] == EXTRACT_MODEL and record["prompt_version"] == PROMPT_VERSION
+
+
+def test_extracted_build_refuses_an_incomplete_cache_unless_partial(snapshots, tmp_path):
+    settings = _extracted_settings(tmp_path / "cache.jsonl")
+    items = _write_cache(tmp_path / "cache.jsonl", settings, skip=1)
+    store = InMemoryGraphStore()
+
+    with pytest.raises(IncompleteExtraction, match=f"{len(items) - 1} of {len(items)}"):
+        _build_extracted(store, settings)
+    assert store.nodes == {}
+
+    counts = _build_extracted(store, settings, partial=True)
+    assert counts["extracted"] == len(items) - 1
+    assert store.nodes[(BUILD.label, EXTRACTED)]["chunks_extracted"] == len(items) - 1
+
+
+def test_records_from_another_model_do_not_count(snapshots, tmp_path):
+    settings = _extracted_settings(tmp_path / "cache.jsonl")
+    _write_cache(tmp_path / "cache.jsonl", settings)
+    with pytest.raises(IncompleteExtraction, match="0 of"):
+        _build_extracted(InMemoryGraphStore(), replace(settings, extract_model="other"))
+
+
+def test_an_extracted_rebuild_converges_and_leaves_the_structural_graph_alone(snapshots, tmp_path):
+    settings = _extracted_settings(tmp_path / "cache.jsonl")
+    _write_cache(tmp_path / "cache.jsonl", settings)
+    store = InMemoryGraphStore()
+    _build(store, build_id="s1")
+    _build_extracted(store, settings, build_id="e1")
+    first = store.content()
+
+    counts = _build_extracted(store, settings, build_id="e2")
+
+    assert counts["pruned"] == 0 and counts["embedded"] == 0
+    assert store.content() == first
+    structural = [p for k, p in store.nodes.items() if store.namespaces[k] == STRUCTURAL]
+    assert {p["build_id"] for p in structural} == {"s1"}
+
+
+def test_a_smaller_snapshot_prunes_only_the_extracted_namespace(snapshots, tmp_path):
+    settings = _extracted_settings(tmp_path / "cache.jsonl")
+    _write_cache(tmp_path / "cache.jsonl", settings)
+    store = InMemoryGraphStore()
+    _build(store, build_id="s1")
+    _build_extracted(store, settings, build_id="e1")
+
+    small = _extracted_settings(tmp_path / "cache.jsonl", "agents-only")
+    counts = _build_extracted(store, small, build_id="e2")
+
+    assert counts["pruned"] > 0
+    assert (ENTITY.label, "toolmessage") not in store.nodes
+    assert (PAGE.label, TOOLS_URL) in store.nodes, "the structural graph is another namespace"

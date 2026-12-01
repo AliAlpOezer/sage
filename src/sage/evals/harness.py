@@ -35,6 +35,7 @@ from sage.evals.abstention import judge_abstention
 from sage.evals.dataset import load_triples
 from sage.evals.judge import build_judge, default_metrics, default_run_config
 from sage.evals.scorecard import METRIC_COLS, METRIC_STAGE, RAGSET
+from sage.graph.extract import PROMPT_VERSION
 from sage.service import answer as pipeline_answer
 
 RUNS_DIR = Path("evals/runs")
@@ -85,6 +86,10 @@ VARIANTS: dict[str, tuple[dict, str]] = {
         {"strategy": "graph-local"},
         "Neo4j structural graph: vector seeds, one hop out, RRF of similarity and support",
     ),
+    "graph-entity": (
+        {"strategy": "graph-entity"},
+        "Neo4j LLM-extracted entity graph: vector seeds, one hop via entities, RRF of similarity and support",
+    ),
     "text2cypher": (
         {"strategy": "text2cypher"},
         "Neo4j structural graph: an LLM writes one read-only Cypher query; its rows are the context",
@@ -121,6 +126,11 @@ def _strategy_config(settings: Settings) -> str:
     """The knobs that set what a strategy retrieves, for the run header."""
     if settings.strategy == "graph-local":
         return f"graph_seed_k={settings.graph_seed_k}"
+    if settings.strategy == "graph-entity":
+        return (
+            f"graph_seed_k={settings.graph_seed_k} "
+            f"extract_model=`{settings.resolved_extract_model}` prompt=`{PROMPT_VERSION}`"
+        )
     if settings.strategy == "text2cypher":
         return (
             f"text2cypher_model=`{settings.resolved_text2cypher_model}` "
@@ -454,6 +464,8 @@ def _write_run(name: str, df: pd.DataFrame, settings: Settings, n_total: int, ge
             "graph_seed_k": settings.graph_seed_k,
             "text2cypher_model": settings.resolved_text2cypher_model,
             "text2cypher_max_rows": settings.text2cypher_max_rows,
+            "extract_model": settings.resolved_extract_model,
+            "extract_prompt": PROMPT_VERSION,
         },
     }
     with INDEX.open("a", encoding="utf-8") as f:
@@ -527,6 +539,11 @@ def cmd_ingest(name: str) -> None:
     import asyncio
 
     settings = variant_settings(name)
+    if settings.strategy == "graph-entity":
+        raise SystemExit(
+            f"{name} answers from the extracted graph: SAGE_SNAPSHOT={settings.snapshot} uv run python -m "
+            "sage.graph.extract (repeat until complete), then the same with sage.graph.build extracted"
+        )
     if settings.strategy != "vector":
         raise SystemExit(
             f"{name} answers from the graph: SAGE_SNAPSHOT={settings.snapshot} uv run python -m sage.graph.build"
