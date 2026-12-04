@@ -1,6 +1,6 @@
 # Status - sage
 
-Last updated: 2026-11-29
+Last updated: 2026-12-01
 
 ## Current focus
 
@@ -178,6 +178,27 @@ learning trail.
   `$env:SAGE_SNAPSHOT='langchain-2026-11-16'; uv run python -m sage.graph.extract`
   then `uv run python -m sage.graph.build extracted`, then add `'graph-entity'` to the
   eval loop.
+
+## State 2026-12-01 (branch `langfuse-tracing`, from `graph-entity`)
+
+- Langfuse tracing (`decisions.md`, "Tracing is a `Tracer` port"). 187 tests pass, ruff
+  check clean. Verified live against a local OTLP capture server standing in for
+  Langfuse: one real `sage.ask` per strategy (`vector` with BM25 + Cohere, and
+  `graph-local`) produced one trace each with the expected step tree, usage and cost;
+  query vectors appear as `<vector of 1536>`. Verified in Langfuse Cloud (EU) the same
+  day: `auth_check()` true, one real `sage.ask` stored all 8 observations. Keys are in
+  `.env` of both `../sage` and this worktree (`../sage-langfuse`).
+- Measured on that first trace (vector, BM25 + Cohere, Qdrant Cloud `tech-docs`):
+  `sparse-search` took 6.5 s of 8.9 s retrieval, 15.8 s total; likely the per-process
+  BM25 rebuild (Next up 4). Re-measure on a warm API process before acting on it.
+- PR #4 merged 2026-12-01; this branch is PR #5 against master. Traced eval run
+  `hybrid-rerank` (all 36 regenerated, nemotron free generator and judge, snapshot
+  `langchain-2026-11-16`): faithfulness 0.937, relevancy 0.802, precision 0.899, recall
+  0.776, source page 17/22. Langfuse session `eval:hybrid-rerank` holds 36 traces and
+  all 124 scores (22 x 5 + 14 abstention), checked through the scores API. The run used
+  `SAGE_QDRANT_PATH=C:/Users/alial/dev/sage/data/qdrant`: a worktree has no `data/`.
+- Elsewhere: `../advocate-data` claim `skill.graph_rag_tracing.handson` still says
+  Langfuse is study-level; updating it is Alp's call.
 
 ## Alp's goals, 2026-11-29 (in this order)
 

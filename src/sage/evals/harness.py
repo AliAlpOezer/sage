@@ -35,6 +35,7 @@ from sage.evals.abstention import judge_abstention
 from sage.evals.dataset import load_triples
 from sage.evals.judge import build_judge, default_metrics, default_run_config
 from sage.evals.scorecard import METRIC_COLS, METRIC_STAGE, RAGSET
+from sage.factory import make_tracer
 from sage.graph.extract import PROMPT_VERSION
 from sage.service import answer as pipeline_answer
 
@@ -173,7 +174,12 @@ def phase_generate(name: str, settings: Settings) -> None:
     with answers_path.open("a", encoding="utf-8") as f:
         for i, t in enumerate(todo, 1):
             try:
-                ans = pipeline_answer(t.question, settings=settings)
+                ans = pipeline_answer(
+                    t.question,
+                    settings=settings,
+                    session_id=f"eval:{name}",
+                    tags=("eval", f"variant:{name}", f"triple:{t.id}"),
+                )
                 rec = {
                     "id": t.id,
                     "question": t.question,
@@ -183,6 +189,7 @@ def phase_generate(name: str, settings: Settings) -> None:
                     "strategy": ans.strategy,
                     "retrieved_contexts": [s.text for s in ans.sources],
                     "retrieved_urls": [s.url for s in ans.sources],
+                    "trace_id": ans.trace_id,
                 }
             except Exception as e:  # noqa: BLE001 — log & continue; resume later
                 print(f"  [{i}/{len(todo)}] {t.id} FAILED: {type(e).__name__}: {str(e)[:120]}")
@@ -234,12 +241,22 @@ def phase_score(name: str, settings: Settings) -> None:
     )
 
     llm, emb = build_judge(settings)
+    tracer = make_tracer(settings)
     with scores_path.open("a", encoding="utf-8") as f:
 
         def save(i: str, result: dict) -> None:
             scored[i] = _merge_score(scored.get(i), i, judge, result, cols(i), hashes[i])
             f.write(json.dumps(scored[i]) + "\n")
             f.flush()
+            if trace_id := answers[i].get("trace_id"):
+                # Scores land on the trace of the answer they judge, so the trace
+                # store can sort and filter answers by them.
+                for col in cols(i):
+                    if (value := _num(result.get(col))) is not None:
+                        tracer.score(trace_id, col, value, comment=f"judge={judge}")
+                hit = _source_hit(triples[i].source_urls, answers[i]["retrieved_urls"])
+                if hit is not None:
+                    tracer.score(trace_id, SOURCE_HIT, hit)
 
         dead = 0
         for i in declines:
@@ -279,6 +296,7 @@ def phase_score(name: str, settings: Settings) -> None:
                 save(i, r)
             print(f"  scored {', '.join(batch)}  ({sum(complete(i) for i in ids)}/{len(ids)} complete)")
 
+    tracer.flush()
     incomplete = [i for i in ids if not complete(i)]
     if incomplete:
         print(f"[{name}] {len(incomplete)} samples incomplete; re-run the score phase to resume.")

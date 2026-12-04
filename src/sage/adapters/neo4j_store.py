@@ -14,7 +14,7 @@ from neo4j import Driver, GraphDatabase, Query, RoutingControl, TrustCustomCAs
 from neo4j.exceptions import AuthError, ClientError, ServiceUnavailable
 
 from sage.config import Settings
-from sage.factory import register_graph_store
+from sage.factory import make_tracer, register_graph_store
 from sage.graph.schema import (
     EMBEDDING,
     NODE_TYPES,
@@ -75,6 +75,14 @@ def merge_edges_query(edge: Edge) -> str:
     )
 
 
+
+def _trace_params(params: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Query parameters for a trace, with embedding vectors shown by their length."""
+    return {
+        name: f"<vector of {len(value)}>" if isinstance(value, list) and len(value) > 32 else value
+        for name, value in (params or {}).items()
+    }
+
 @register_graph_store("neo4j")
 class Neo4jStore:
     def __init__(self, settings: Settings):
@@ -84,6 +92,7 @@ class Neo4jStore:
         self.database = settings.neo4j_database or None
         self.timeout = settings.graph_query_timeout
         self.driver = connect(settings)
+        self.tracer = make_tracer(settings)
         atexit.register(self.driver.close)
 
     def _run(self, query: str, params: Mapping[str, Any] | None, routing: RoutingControl) -> list[dict[str, Any]]:
@@ -184,4 +193,9 @@ class Neo4jStore:
         return total
 
     def read(self, cypher: str, params: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
-        return self._run(cypher, params, RoutingControl.READ)
+        with self.tracer.observe(
+            "neo4j-read", kind="tool", input={"cypher": cypher, "params": _trace_params(params)}
+        ) as step:
+            rows = self._run(cypher, params, RoutingControl.READ)
+            step.update(output={"rows": len(rows)})
+            return rows

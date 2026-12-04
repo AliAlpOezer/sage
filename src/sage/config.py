@@ -63,6 +63,11 @@ def _default_model(table: dict[str, str], provider: str, env_name: str) -> str:
         ) from None
 
 
+def _default_tracer(environ: Mapping[str, str]) -> str:
+    keys = ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
+    return "langfuse" if all(environ.get(k, "").strip() for k in keys) else "none"
+
+
 @dataclass(frozen=True)
 class Settings:
     # (env name, key) pairs from OPENROUTER_API_KEY_1..N, rotated on 429 by sage.openrouter.
@@ -134,6 +139,9 @@ class Settings:
     # instead of a live crawl of `sources`, so every store is built from one corpus.
     snapshot: str = ""
     top_k: int = 5
+    # Where each question's trace goes: none | langfuse. Unset, it is "langfuse" when
+    # LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are both set, else "none".
+    tracer: str = "none"
 
     @property
     def resolved_generation_model(self) -> str:
@@ -228,4 +236,5 @@ class Settings:
             page_cache=os.getenv("SAGE_PAGE_CACHE", d.page_cache),
             snapshot=os.getenv("SAGE_SNAPSHOT", d.snapshot),
             top_k=int(os.getenv("SAGE_TOP_K", str(d.top_k))),
+            tracer=os.getenv("SAGE_TRACER") or _default_tracer(os.environ),
         )

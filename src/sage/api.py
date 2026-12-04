@@ -47,5 +47,6 @@ def ask(req: AskRequest) -> dict:
     return {
         "answer": result.answer,
         "strategy": result.strategy,
+        "trace_id": result.trace_id,
         "sources": [asdict(s) for s in result.sources],
     }

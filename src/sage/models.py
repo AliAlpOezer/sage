@@ -2,6 +2,7 @@
 
 import hashlib
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 
@@ -33,3 +34,11 @@ class Chunk:
 class ScoredChunk:
     chunk: Chunk
     score: float
+
+
+def trace_view(hits: Sequence[ScoredChunk]) -> list[dict]:
+    """How a trace shows a ranked list: enough to judge it, without each chunk's full text."""
+    return [
+        {"title": s.chunk.title, "url": s.chunk.source_url, "score": s.score, "text": s.chunk.text[:300]}
+        for s in hits
+    ]

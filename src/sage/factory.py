@@ -17,6 +17,7 @@ from sage.ports import (
     Reranker,
     RetrievalStrategy,
     SparseRetriever,
+    Tracer,
     VectorStore,
 )
 
@@ -28,6 +29,7 @@ _RERANKERS: dict[str, Callable[[Settings], Reranker]] = {}
 _GENERATORS: dict[str, Callable[[Settings], Generator]] = {}
 _STRATEGIES: dict[str, Callable[[Settings], RetrievalStrategy]] = {}
 _GRAPH_STORES: dict[str, Callable[[Settings], GraphStore]] = {}
+_TRACERS: dict[str, Callable[[Settings], Tracer]] = {}
 
 # Embedded qdrant holds an exclusive per-process file lock on its storage dir,
 # so there can be only ONE client per process. Building a store per request and
@@ -39,6 +41,8 @@ _GRAPH_STORES: dict[str, Callable[[Settings], GraphStore]] = {}
 _VECTOR_STORE_CACHE: dict[tuple[str, str, str], VectorStore] = {}
 # A graph driver owns a connection pool: one per database per process.
 _GRAPH_STORE_CACHE: dict[tuple[str, str, str], GraphStore] = {}
+# A tracer owns an exporter thread and its buffer: one per backend per process.
+_TRACER_CACHE: dict[str, Tracer] = {}
 
 
 def register_chunker(name: str):
@@ -100,6 +104,14 @@ def register_strategy(name: str):
 def register_graph_store(name: str):
     def decorate(builder: Callable[[Settings], GraphStore]):
         _GRAPH_STORES[name] = builder
+        return builder
+
+    return decorate
+
+
+def register_tracer(name: str):
+    def decorate(builder: Callable[[Settings], Tracer]):
+        _TRACERS[name] = builder
         return builder
 
     return decorate
@@ -167,6 +179,15 @@ def make_graph_store(settings: Settings) -> GraphStore:
         store = _build("graph store", _GRAPH_STORES, settings.graph_store, settings)
         _GRAPH_STORE_CACHE[key] = store
     return store
+
+
+def make_tracer(settings: Settings) -> Tracer:
+    _load_adapters()
+    tracer = _TRACER_CACHE.get(settings.tracer)
+    if tracer is None:
+        tracer = _build("tracer", _TRACERS, settings.tracer, settings)
+        _TRACER_CACHE[settings.tracer] = tracer
+    return tracer
 
 
 def _build(kind: str, registry: dict, name: str, settings: Settings):

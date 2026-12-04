@@ -200,3 +200,14 @@ instance id (`NEO4J_DATABASE`); leaving it empty uses the default and works too.
 to `langgraph/quickstart.md`). Its "source page retrieved" is 0 for every arm. Relabeling
 is Alp's. After freezing a new snapshot, check every `source_urls` entry against the
 manifest before scoring.
+
+### Langfuse SDK 5.x: v3-era examples fail (`no attribute 'list'`, "client is not initialized")
+Checked 2026-12-01 against langfuse 5.2.0. `get_client().api.trace` has only `delete`;
+read stored data back with `get_client().iter_observation_pages(...)` (its default
+`fields` leave latency, model and usage as `None`). `get_client()` in a bare script
+says "not initialized" unless `.env` was loaded first (`load_dotenv()`); `Settings.from_env`
+does that for Sage itself. `start_as_current_observation` does not mark a step as an
+error when an exception leaves it (only `@observe` does): `adapters/tracing.py` sets
+`level="ERROR"` itself. To see what the SDK sends without an account, point
+`LANGFUSE_BASE_URL` at a local server and decode the OTLP protobuf posted to
+`/api/public/otel/v1/traces`.

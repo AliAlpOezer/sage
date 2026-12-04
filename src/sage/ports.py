@@ -5,8 +5,9 @@ writing one adapter that satisfies the Protocol and registering it with the
 factory; nothing else in the pipeline changes.
 """
 
-from collections.abc import Mapping, Sequence
-from typing import Any, Protocol, runtime_checkable
+from collections.abc import Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from sage.graph.schema import Edge, Node, NodeType
 from sage.models import Chunk, Page, ScoredChunk
@@ -157,4 +158,55 @@ class ModelQuotaExhausted(RuntimeError):
 class ChatModel(Protocol):
     def complete(self, system: str, user: str) -> str:
         """One chat completion: the model's reply to `user` under the `system` prompt."""
+        ...
+
+
+# What an observation records, in the tracing backend's terms. "generation" carries a
+# model, its parameters and token usage; the others are timed steps with input/output.
+ObservationKind = Literal["span", "generation", "retriever", "embedding", "tool"]
+
+
+class Observation(Protocol):
+    def update(self, **fields: Any) -> None:
+        """Record more about this step. Fields: input, output, metadata, model,
+        model_parameters, usage_details, cost_details, level, status_message."""
+        ...
+
+
+@runtime_checkable
+class Tracer(Protocol):
+    """Records what one question did: its steps, their inputs, outputs and timings.
+
+    Only `trace` starts a record. `observe` outside a trace records nothing, so the
+    bulk calls of ingestion and entity extraction stay out of the trace store unless
+    a caller opens a trace around them. An exception leaving either block marks that
+    step as an error and propagates unchanged; tracing never changes what Sage does.
+    """
+
+    def trace(
+        self,
+        name: str,
+        *,
+        input: Any = None,
+        session_id: str | None = None,
+        tags: Iterable[str] = (),
+        metadata: Mapping[str, str] | None = None,
+    ) -> AbstractContextManager[Observation]:
+        """Open a trace and make it current; `session_id` groups traces (e.g. one eval run)."""
+        ...
+
+    def observe(
+        self, name: str, *, kind: ObservationKind = "span", **fields: Any
+    ) -> AbstractContextManager[Observation]:
+        """Record one step as a child of the current one, if a trace is open."""
+        ...
+
+    def current_trace_id(self) -> str | None: ...
+
+    def score(self, trace_id: str, name: str, value: float, comment: str | None = None) -> None:
+        """Attach a numeric score (e.g. a RAGAS metric) to an earlier trace."""
+        ...
+
+    def flush(self) -> None:
+        """Send whatever is buffered; call before a short-lived process exits."""
         ...

@@ -39,7 +39,8 @@ adapter and registering it — nothing else changes. The query loop is shared by
 | `src/sage/snapshot.py` | Frozen page snapshots: `freeze <name>` crawls once and pins it; `SAGE_SNAPSHOT=<name>` makes `load_pages` read it from disk, hash-verified, no network. Manifest (url + sha256) in `evals/snapshots/<name>.json` (committed), content in `data/snapshots/<name>/` (local). |
 | `src/sage/graph/` | Knowledge graph: `schema.py` (labels, keys, namespaces, `Node`/`Edge` records), `markdown.py` (sections, links, symbols; fence-aware), `structural.py` (pages -> records, pure), `extract.py` (`python -m sage.graph.extract`: LLM entities per chunk into the resumable cache `data/extractions.jsonl`), `entities.py` (cache -> records, provenance checked), `build.py` (`python -m sage.graph.build [structural|extracted]`: embed, merge, prune). Design record: `graph.md`. |
 | `src/sage/adapters/neo4j_store.py` | `GraphStore` port adapter, the only module importing `neo4j`. Keyed `MERGE` writes stamped with a build id; `read()` runs in a read-access transaction. `NEO4J_URI/USERNAME/PASSWORD/DATABASE` in `.env`. |
-| `src/sage/api.py` | FastAPI app: `POST /ask {question, k?}` → `{answer, sources}`, `GET /health`. CORS is wide open (`allow_origins=["*"]`) — dev only. |
+| `src/sage/adapters/tracing.py` | `Tracer` port adapters: `none` and `langfuse` (the only module importing `langfuse`, lazily). `SAGE_TRACER`; defaults to `langfuse` when both Langfuse keys are set. `service.answer` opens the trace; strategies, generator and `Neo4jStore.read` add steps. |
+| `src/sage/api.py` | FastAPI app: `POST /ask {question, k?}` → `{answer, strategy, trace_id, sources}`, `GET /health`. CORS is wide open (`allow_origins=["*"]`) — dev only. |
 | `src/sage/ask.py` | Thin CLI over `service.answer`: `python -m sage.ask "question" [-k N]`. |
 | `src/sage/models.py` | `Chunk` (incl. `make_id`), `ScoredChunk`, `Page`. |
 | `src/sage/evals/` | RAGAS eval harness: `judge.py`, `dataset.py`, `harness.py` (config-driven variant runs), `scorecard.py`, `label_helper.py` / `build_ragset.py` (worksheet → hand-labeled eval set), `bench_judges.py`, `smoke.py`. |
@@ -65,5 +66,7 @@ adapter and registering it — nothing else changes. The query loop is shared by
 - **Qdrant** — embedded local mode (no server/Docker needed), data at `data/qdrant/`.
 - **Groq / Gemini** (optional) — alternative judge-LLM providers for RAGAS evals, since
   OpenRouter's free tier is too rate-limited for eval runs (8 req/min).
+- **Langfuse** (optional) — trace store (cloud.langfuse.com, free Hobby tier).
+  `LANGFUSE_PUBLIC_KEY/SECRET_KEY/BASE_URL`; without keys nothing is sent.
 - **Atlas** (`../atlas`, sibling repo) — Next.js UI that proxies to this API via
   `SAGE_API_URL`; not part of this repo.

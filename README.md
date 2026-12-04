@@ -21,6 +21,9 @@ so every step is visible and can be measured on its own.
 - **Evaluated with RAGAS**: 36 hand-labeled questions, faithfulness, relevancy,
   precision and recall per variant, plus a check that sage declines what the docs
   cannot answer.
+- **Traced with Langfuse**: every question is one trace (embedding, dense and BM25
+  search, fusion, rerank, each Neo4j query, the LLM call with tokens and cost), and the
+  RAGAS scores of an eval run land on the traces of the answers they judge.
 - **Six doc sites**: LangChain, Langfuse, Qdrant, Neo4j, neo4j-graphrag and RAGAS.
 - **Ports and adapters**: every stage is swappable from `.env`, served over a CLI and a
   FastAPI endpoint.
@@ -211,6 +214,7 @@ default and a short explanation. The ones you are most likely to change:
 | `SAGE_SOURCES`         | `langchain`      | Comma-separated doc sites to index                |
 | `SAGE_QDRANT_URL`      | (empty)          | Use Qdrant Cloud instead of the local store       |
 | `SAGE_TOP_K`           | `5`              | Passages given to the LLM                         |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | (empty) | Set both to trace every question to Langfuse |
 
 ## Running the evals
 
@@ -263,4 +267,4 @@ its own repository.
 ## Tech stack
 
 Python 3.12, uv, FastAPI, Qdrant, Neo4j, OpenRouter, Cohere Rerank, rank-bm25, RAGAS,
-pytest, ruff.
+Langfuse, pytest, ruff.

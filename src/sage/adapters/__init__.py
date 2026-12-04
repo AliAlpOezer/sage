@@ -16,5 +16,6 @@ from sage.adapters import (  # noqa: F401
     qdrant_store,
     rerank,
     text2cypher,
+    tracing,
     vector_strategy,
 )
