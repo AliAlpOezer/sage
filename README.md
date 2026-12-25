@@ -77,10 +77,10 @@ passages. Each strategy stands on its own and is selected with `SAGE_STRATEGY`.
 
 - **`vector`** (default). Dense search in Qdrant. Optionally adds BM25 keyword search,
   merges both lists with Reciprocal Rank Fusion (RRF), and reranks the result with Cohere.
-- **`focused`** (what the app serves today). A small model adds searches to the question,
-  hybrid search runs for each, Cohere reranks everything found, and the model keeps only the
-  passages that state the answer. On free models its retrieval F1 is 0.87 on held-out LangChain
-  questions and 0.95 on the other sites, against 0.69 and 0.63 for hybrid search plus reranking.
+- **`focused`** (what the app serves today). A small free model adds searches to the question,
+  hybrid search runs for each, the results are merged with RRF, and the model keeps only the
+  passages that state the answer. Retrieval F1 on 36 unseen questions over all six sites: 0.93,
+  against 0.56 for hybrid search and 0.50 for dense search alone.
 - **`graph-local`**. Starts from the passages closest to the question, then walks one hop
   through the knowledge graph: neighbouring passages, the rest of the section, linked
   pages, and passages that mention the same API symbol. A passage that several good

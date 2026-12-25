@@ -215,14 +215,14 @@ learning trail.
 - **Claude labels the eval questions** (Alp, 2026-12-25; replaces "labeling is never
   delegated"). `evals/facts_v2.jsonl`: 64 questions, facts and passages, blind-checked. The
   held-out half is spent: tuning further needs new held-out questions.
-- **Free models only** (Alp, 2026-12-25; credit is the last resort). The app serves `focused`
-  on them: 0.931 tuning, 0.872 held out, and 0.947 [0.901, 0.984] on 48 new questions about
-  Langfuse, Neo4j, Qdrant and Ragas, searching all six sites. Only the query embedding
+- **Served since 2026-12-25: `focused` on free models, without Cohere.** F1 0.930 [0.871, 0.978]
+  on 36 unseen questions over all six sites, so the 0.9 target is met. No monthly limit is left;
+  the daily one is OpenRouter's 1,000 free calls, about 330 questions. Only the query embedding
   costs credit, a tiny fraction of a cent.
-- The Mac's `.env`: `SAGE_STRATEGY=focused`, `SAGE_TOP_K=8`,
-  `SAGE_FOCUS_MODEL=particle-ai/particle-1:free,nvidia/nemotron-3.5-super-vl:free` (the second
-  is the backup). The Windows `.env` needs the same lines. Each question uses one of Cohere's
-  1,000 free calls a month; about 560 are used in December.
+- The Mac's `.env`: `SAGE_STRATEGY=focused`, `SAGE_RERANKER=none`, `SAGE_TOP_K=8`,
+  `SAGE_FOCUS_MODEL=particle-ai/particle-1:free,nvidia/nemotron-3.5-super-vl:free`. The Windows
+  `.env` needs the same lines.
+- All 148 labeled questions have now been scored. A later change needs new ones for a clean check.
 - **Only the embeddings cover all six sites.** The Neo4j graph holds the 192 LangChain pages,
   and entity extraction has run on 11 passages in total (checked in the databases 2026-12-25).
   The other five sites have no snapshot in `data/snapshots` to build a graph from.
@@ -230,6 +230,9 @@ learning trail.
   misses, and 26 of those were found but not picked (`retrieval-evidence.md`). Its use is
   questions about the documentation itself (counts, links, "which pages"), through
   `text2cypher`, not scored yet. More F1 has to come from the picking step.
+- **Alp, 2026-12-25: no graph work, no questions about the documentation itself.** The goal is
+  finding the information in the pages. The Neo4j instance stays as it is, unused by the app.
+  The picking step is done; what is left to measure is the written answers.
 - Not measured yet: faithfulness and answer relevancy of the answers written from it.
 - Extraction still 11 of 4,797 chunks (about 1,200 calls, estimated $2 on a small paid
   model). Not needed for the 0.9 target: the text pipeline

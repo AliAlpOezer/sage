@@ -3,17 +3,25 @@
 One entry per settled decision, newest first — stops an agent from cheerfully
 re-proposing something already rejected.
 
-### The app serves `focused`: a small free model picks the passages
-Date: 2026-12-25 · Status: settled by Alp (F1 of at least 0.9; free models, credit only as the
-last resort) · revisit-if the Cohere trial's 1,000 calls a month run out, or both free models go
-Retrieval F1 0.87 on held-out LangChain questions and 0.95 on the other sites, against 0.69
-and 0.63 for hybrid + rerank (`retrieval-evidence.md`). Questions need 1 to 8 passages, so a
-fixed five costs precision or recall. Free models get rate-limited, so `SAGE_FOCUS_MODEL` takes
-backups and a failed call falls back to the reranked list. The reranker is now Cohere
-`rerank-v5.0-pro`, on the same free trial key.
-Rejected: DeepSeek V4.1 Flash (0.90 held out, a gain within the noise, for about $0.001 a
-question); a cut-off on the reranker's score (tuning half, F1 0.85 at best); the `agent` loop (not
-scored on the fact labels).
+### No graph in retrieval, and no questions about the documentation itself
+Date: 2026-12-25 · Status: settled (Alp) · revisit-if questions appear whose facts text search
+does not find
+The structural graph holds none of the 34 facts (of 255) the served search misses, and scores
+below dense search alone (`retrieval-evidence.md`). Counting and "which pages" questions, where
+it would win, are not what sage is for.
+Rejected: extending the graph to the other five sites; entity extraction for all six (about
+6,000 free calls, at most 8 facts to gain on the tested questions).
+
+### The app serves `focused` on free models, without a reranker
+Date: 2026-12-25 · Status: settled by Alp's terms (F1 of at least 0.9; free, credit only as the last
+resort) · revisit-if both free models go, or 1,000 free calls a day stop being enough
+F1 0.930 on 36 unseen questions over all six sites (`retrieval-evidence.md`). Questions need 1 to 8
+passages, so a fixed five costs precision or recall. The model picks from the 60 best merged
+passages; a second free model is asked when the first is busy or picks nothing.
+Rejected: Cohere rerank (same score on 64 questions, and its trial key stops after 1,000 calls a
+month, which took the app down); DeepSeek V4.1 Flash (no measurable gain, about $0.001 a question); a
+cut-off on the reranker's score (tuning half, F1 0.85 at best); the `agent` loop (not scored on the
+fact labels).
 
 ### Keyword search runs in Qdrant as sparse vectors, not in process
 Date: 2026-12-25 · Status: settled (Alp: nothing that costs memory on the Mac) ·

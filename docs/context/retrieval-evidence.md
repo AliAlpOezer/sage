@@ -3,6 +3,36 @@ topic: retrieval-evidence
 updated: 2026-12-25
 ---
 
+## Without Cohere, on free models only, `focused` gets F1 0.93 on unseen questions
+
+Measured 2026-12-25 on 36 new questions (18 multi-hop, 12 lists, 6 broad; 24 LangChain, 12 on the
+other products), labeled and frozen before the picker was finished, scored once, all six sites
+searched together (`evals/runs/retrieval_new.md`):
+
+| variant | recall / precision / F1 |
+|---|---|
+| baseline (dense) | 0.729 / 0.400 / 0.499 |
+| hybrid (dense + BM25, merged) | 0.805 / 0.461 / 0.561 |
+| **focused-open (served)** | **0.956 / 0.922 / 0.930** [0.871, 0.978] |
+
+LangChain 0.90, other products 0.98; lists 0.90, broad 0.88, multi-hop 0.97. It returns 133 of 141
+facts. A blind reviewer agreed with 95% of 144 labels (kappa 0.90).
+
+The change came from necessity: testing used up the Cohere key's 1,000 calls for December, and
+the app stopped answering. Merged search order needs 60 passages to hold the facts that Cohere's
+order holds in 30 (244 of 255), and the model picks from 60 as well as it did from 30. On the 64
+older questions: 0.903 with either; 0.909 when the second model is asked after the first picks
+nothing (computed from stored replies, not a fresh run).
+
+Tried on those 64 and dropped: showing 100 passages (0.884); a prompt that lets a list name
+several passages (0.895: better on one list, worse on multi-hop); joining both models' picks
+(0.908); a second look for what is missing (0.903, the model always says nothing is). Differences
+near 0.01 are noise here, so prompt tuning has run out. The two free models pick equally well
+(0.903 and 0.900).
+
+Limit: OpenRouter allows 1,000 free calls a day on the funded account, 50 on each other one. A
+question costs 3, or 4 when the second model is asked. Eval runs draw from the same allowance.
+
 ## The graph would add none of the facts `focused` still misses
 
 Measured 2026-12-25 on the fact labels, because Alp expected the graph to win on recall. Recall

@@ -47,6 +47,7 @@ from sage.service import answer as pipeline_answer
 RUNS_DIR = Path("evals/runs")
 FACTS = Path("evals/facts_v2.jsonl")
 FACTS_SITES = Path("evals/facts_sites.jsonl")
+FACTS_NEW = Path("evals/facts_new.jsonl")
 INDEX = RUNS_DIR / "index.jsonl"  # append-only longitudinal history
 
 # name -> (Settings overrides, one-line description). "baseline" is the reference.
@@ -106,7 +107,17 @@ VARIANTS: dict[str, tuple[dict, str]] = {
             "focus_model": "particle-ai/particle-1:free,nvidia/nemotron-3.5-super-vl:free",
             "top_k": 8,
         },
-        "what the app serves: focused on free models only",
+        "focused with free models, still reranked by Cohere's trial key",
+    ),
+    "focused-open": (
+        {
+            "strategy": "focused",
+            "sparse_retriever": "bm25",
+            "retrieve_k": 30,
+            "focus_model": "particle-ai/particle-1:free,nvidia/nemotron-3.5-super-vl:free",
+            "top_k": 8,
+        },
+        "what the app serves: free models only and no reranker, so no monthly limit",
     ),
     "structural": (
         {"chunker": "structural", "collection": f"{EVAL_SNAPSHOT}-structural"},
@@ -649,11 +660,13 @@ def cmd_retrieval(names: Sequence[str], split: str = "dev", resume: bool = False
     """Score what each variant retrieves; the first one named is the reference.
 
     Tune on "dev" only. "test" is the held-out half: score a finished variant on it, once.
-    "sites" asks about the other products and searches all six sites, as the app does.
+    "sites" asks about the other products, "new" harder questions about all of them; both
+    search all six sites at once, as the app does.
     """
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     logging.getLogger("sage").setLevel(logging.INFO)
-    source, corpus = (FACTS_SITES, SERVED_CORPUS) if split == "sites" else (FACTS, EVAL_CORPUS)
+    source = {"sites": FACTS_SITES, "new": FACTS_NEW}.get(split, FACTS)
+    corpus = EVAL_CORPUS if source == FACTS else SERVED_CORPUS
     labels = [label for label in load_labels(source) if label.split == split]
     rows = {name: _retrieved(name, labels, resume, corpus) for name in names}
     facts = {
@@ -714,7 +727,7 @@ def main() -> None:
     sub.add_parser("compare")
     p_ret = sub.add_parser("retrieval")
     p_ret.add_argument("variants", nargs="+", choices=list(VARIANTS))
-    p_ret.add_argument("--split", choices=["dev", "test", "sites"], default="dev", help="test: held out")
+    p_ret.add_argument("--split", choices=["dev", "test", "sites", "new"], default="dev", help="test: held out")
     p_ret.add_argument("--resume", action="store_true", help="keep what an earlier run retrieved")
     p_ing = sub.add_parser("ingest")
     p_ing.add_argument("variant")

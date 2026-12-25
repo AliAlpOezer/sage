@@ -29,6 +29,8 @@ uv run python -m sage.evals.harness retrieval hybrid-rerank focused --split test
 
 `facts_sites.jsonl` adds 48 questions about Langfuse, Neo4j, Qdrant and Ragas, labeled the same
 way. `--split sites` scores them on the collection the app serves, all six sites at once.
+`facts_new.jsonl` (`--split new`) holds 36 harder ones over all products: lists, broad questions
+and questions with several parts.
 
 Tune on the default half only. The 30 held-out questions were scored on 2026-12-25; a design
 chosen after looking at them needs new ones.
