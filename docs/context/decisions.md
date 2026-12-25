@@ -3,6 +3,20 @@
 One entry per settled decision, newest first — stops an agent from cheerfully
 re-proposing something already rejected.
 
+### Keyword search runs in Qdrant as sparse vectors, not in process
+Date: 2026-12-25 · Status: settled (Alp: nothing that costs memory on the Mac) ·
+revisit-if the vector store is swapped for one without sparse vectors
+BM25 weights are computed at ingest (`adapters/lexical.py`) and stored beside the dense
+vector; Qdrant applies the IDF. Identifiers count whole and in parts, the page title and
+URL words are searchable, and the reranker sees title + heading path. Same questions,
+top 5: `hybrid-rerank` page F1 0.367 -> 0.470 (`retrieval-evidence.md`). Consequences: a
+collection from before this date is refused (`MissingKeywordVectors`) until copied with
+`python -m sage.copy_collection`; the evals no longer pin the local store. The average
+document length is a constant, so adding chunks never changes stored weights.
+Rejected: `rank_bm25` in memory (rebuilt per process from every chunk); Qdrant's own
+`qdrant/bm25` model (not measured; no say over how identifiers and titles are treated); heading text in the dense embeddings
+(unmeasured, changes chunk ids, so graph and vector arms would no longer share chunks).
+
 ### The app serves hybrid (BM25 + dense, RRF) plus Cohere rerank
 Date: 2026-11-15 · Status: settled (Alp) · revisit-if `hybrid-rerank` scores below
 `rerank-cohere` on the same generator and judge

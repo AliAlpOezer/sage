@@ -51,6 +51,7 @@ decided or evidence exists), `provisional` (my call, open to Alp), `open` (waiti
 | G27 | What does `graph-entity` seed from? | Its own Passage copies of the chunks | provisional |
 | G28 | How does `graph-entity` expand and rank? | G20's recipe over entity edges | provisional |
 | G29 | How is a partial extraction kept out of a score? | Coverage on the Build node, refused | provisional |
+| G30 | How do graph and vector work together for one answer? | An agent with the strategies as tools | settled (Alp) |
 
 ### G1 · Fuse the graph into RRF, or keep strategies separate?
 Chosen: separate. Each strategy (vector, hybrid, hybrid+rerank, each graph strategy) runs
@@ -371,10 +372,27 @@ Why: G13's reason for the cache: a half graph must be told apart from a full one
 Rejected: load whatever is cached (a quota stop would be scored).
 Other path wins when: never for a score; partial builds are for development.
 
+### G30 · How do graph and vector work together for one answer?
+Chosen: the `agent` strategy (`adapters/agent.py`, 2026-12-25). It searches the question as
+asked, shows the model what came back, and lets it add searches for the facts still
+missing, each with a tool of its choice: `vector` (hybrid + rerank), `graph-local`,
+`text2cypher`. All result lists are merged by RRF. Alp approved the order hybrid first,
+graph as an agent's tool, on 2026-12-25; this is the "other path" G1 named.
+Why: multi-hop recall@5 stayed at 0.37 under every single-query arm, because one query
+does not reach both pages; and graph neighbours as extra rerank candidates did not help
+(`retrieval-evidence.md`). The exhibits stay standalone, so a gain is still attributable:
+`agent` (vector only) against `agent-graph` (graph tools added) isolates the graph.
+Rejected: a router that picks one strategy per question (a multi-hop question needs
+several searches, not one better one); graph neighbours in the default path.
+Other path wins when: questions are single-fact lookups; the agent then only adds a model
+call of latency.
+A tool whose store is down raises. An unusable model reply ends the search and keeps what
+was found (logged): the question's own search is always in the result.
+
 ## Invariants
 
 1. Strategies are independent: each answers from its own store; none calls another or
-   joins ids across stores. Enforced by: factory builds each strategy alone; a test runs
+   joins ids across stores. The one exception is `agent`, which only composes (G30). Enforced by: factory builds each strategy alone; a test runs
    every graph strategy with the vector store made to raise.
 2. Every answer names the strategy that produced it; there is no silent fallback.
    Enforced by: `strategy` field on the answer and in `answers.jsonl`; a strategy whose

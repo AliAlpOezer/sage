@@ -67,7 +67,7 @@ pipeline.
 | `SparseRetriever`   | Keyword search                            | `bm25`                                    |
 | `Reranker`          | Re-scores candidates with a cross-encoder | `cohere`, `bge`                           |
 | `GraphStore`        | Reads and writes the knowledge graph      | `neo4j` (AuraDB Free)                     |
-| `RetrievalStrategy` | Turns a question into ranked passages     | `vector`, `graph-local`, `graph-entity`, `text2cypher` |
+| `RetrievalStrategy` | Turns a question into ranked passages     | `vector`, `graph-local`, `graph-entity`, `text2cypher`, `agent` |
 | `Generator`         | Writes the answer                         | `openrouter`, `omniroute`                 |
 
 ## Retrieval strategies
@@ -90,6 +90,9 @@ passages. Each strategy stands on its own and is selected with `SAGE_STRATEGY`.
   anything that writes, the query runs read-only with a row cap, and one retry fixes
   errors. Built for counting and listing questions ("which pages mention X?"), not for
   explaining a concept.
+- **`agent`**. An LLM looks at what the question's own search found and adds the searches
+  still missing, using the other strategies as tools (`SAGE_AGENT_TOOLS`). The result
+  lists are merged with RRF.
 
 The knowledge graph is built from the structure of the docs, with no LLM calls: pages,
 their heading tree, passages, links between pages, and the code symbols each passage
@@ -205,7 +208,7 @@ default and a short explanation. The ones you are most likely to change:
 | ---------------------- | ---------------- | ------------------------------------------------- |
 | `OPENROUTER_API_KEY_1` | (required)       | More keys (`_2`, `_3`, ...) rotate on rate limits |
 | `SAGE_GENERATOR`       | `omniroute`      | `openrouter`, or a local OmniRoute gateway        |
-| `SAGE_STRATEGY`        | `vector`         | `vector`, `graph-local`, `graph-entity`, `text2cypher` |
+| `SAGE_STRATEGY`        | `vector`         | `vector`, `graph-local`, `graph-entity`, `text2cypher`, `agent` |
 | `SAGE_SPARSE_RETRIEVER`| `none`           | `bm25` turns on hybrid search                     |
 | `SAGE_RERANKER`        | `none`           | `cohere` (needs `COHERE_API_KEY`)                 |
 | `SAGE_SOURCES`         | `langchain`      | Comma-separated doc sites to index                |
@@ -262,5 +265,5 @@ its own repository.
 
 ## Tech stack
 
-Python 3.12, uv, FastAPI, Qdrant, Neo4j, OpenRouter, Cohere Rerank, rank-bm25, RAGAS,
+Python 3.12, uv, FastAPI, Qdrant, Neo4j, OpenRouter, Cohere Rerank, RAGAS,
 pytest, ruff.

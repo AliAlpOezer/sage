@@ -1,6 +1,6 @@
 # Status - sage
 
-Last updated: 2026-11-29
+Last updated: 2026-12-25
 
 ## Current focus
 
@@ -179,6 +179,41 @@ learning trail.
   then `uv run python -m sage.graph.build extracted`, then add `'graph-entity'` to the
   eval loop.
 
+## State 2026-12-25 (branch `cloud-hybrid` from `served-prompt`, pushed)
+
+- Two laptops: sage is not part of the 10-minute `agent-sync` (dotfiles and agent-memory
+  only). It travels by pushing a branch to the public GitHub repo; `.env` and `data/` are
+  per machine.
+
+- Alp: **everything runs on Qdrant Cloud and Neo4j AuraDB**, nothing that costs memory or
+  storage on the Mac (rejects local Neo4j/Qdrant servers and local models, although this
+  M1 Max with 64 GB could hold them). He approved the order in `retrieval-evidence.md`.
+- **Blocked on Alp, both clouds are down from here**: Qdrant Cloud resets connections
+  (as when suspended on 2026-11-29); `.env` on this Mac has no `NEO4J_*` values. The Claude
+  Chrome extension is not connected, so Claude cannot open the consoles.
+- When Qdrant is back (new URL/key in `.env` if the cluster was deleted), fill it from the
+  local copy, no embedding cost, then the app and evals work again:
+  `uv run python -m sage.copy_collection tech-docs --to tech-docs-hybrid` and
+  `uv run python -m sage.copy_collection langchain-2026-11-16`.
+  Until then nothing is served. `data/qdrant` (546 MB) is the only sure full copy of the
+  vectors: delete it only after the cloud counts match (24,216 and 4,797), and ask first.
+- When AuraDB is back: check the Build node; if it was recreated,
+  `SAGE_SNAPSHOT=langchain-2026-11-16 uv run python -m sage.graph.build` (2 min). Then score
+  `harness retrieval --resume hybrid-rerank agent agent-graph graph-local`.
+- Built and tested (212 tests, ruff clean): BM25 as sparse vectors in Qdrant, title and
+  heading path for the reranker, `copy_collection`, `harness retrieval` (P/R/F1 with
+  intervals, no judge), the `agent` strategy (G30), versioned labeling tools. Verified on a
+  temporary local store, never yet against the cloud.
+- `.env` now sets hybrid + rerank and `SAGE_COLLECTION=tech-docs-hybrid`; before, this Mac
+  served plain dense search.
+- **Needs Alp's labels**: `evals/ragset_v2.worksheet.md`, 48 drafted questions (33 multi-hop,
+  10 aggregate, 5 global). Also review v1 labels from the July corpus: e011's page is gone,
+  and m016/m017 name pages whose content now sits on sibling pages.
+- Extraction still 11 of 4,797 chunks. Next after AuraDB: about 1,200 calls, estimated $2 on
+  a small paid model.
+- RAGAS scores (faithfulness, relevancy) were not re-run: every arm needs about 290 LLM
+  calls under answer-v2. `compare.md` still shows July-corpus rows.
+
 ## Alp's goals, 2026-11-29 (in this order)
 
 1. Eval loop: started 2026-11-29 by Claude in a separate minimized pwsh window (survives
@@ -235,8 +270,8 @@ learning trail.
 2. Score the contextual arms against the same generator and judge.
 3. Alp labels ~20 more multi-hop questions: with 4 of 36, a GraphRAG win cannot show up
    in the scorecard. (Labeling is never delegated, see `decisions.md`.)
-4. Native hybrid in Qdrant (sparse vectors with IDF + dense HNSW in one collection);
-   the in-memory `rank_bm25` index rebuilds per process.
+4. Done 2026-12-25: native hybrid in Qdrant (sparse vectors with IDF + dense in one
+   collection).
 5. Neo4j graph from doc structure first (page links, heading tree, class mentions,
    zero LLM cost), LLM entity extraction as the paid comparison arm; each graph strategy
    stands alone (fusion with RRF optional). Design record: `graph.md` (decision nodes G1-G15).
