@@ -110,6 +110,12 @@ class Settings:
     # Which RetrievalStrategy answers: "vector" is the Qdrant flow below (dense,
     # optional BM25 + RRF, optional rerank); graph strategies register their own names.
     strategy: str = "vector"
+    # The agent strategy (graph.md G30): the strategies it may search with, the first of which
+    # runs the question as asked; model calls per question; searches it may add per call.
+    agent_tools: tuple[str, ...] = ("vector",)
+    agent_rounds: int = 2
+    agent_searches: int = 3
+    agent_max_tokens: int = 8000  # reasoning models think before the JSON starts
     assembly_order: str = "edges"  # edges | naive (Day-33 Lost-in-the-Middle knob)
     sparse_retriever: str = "none"  # none | bm25 (Day-36 hybrid search). "none" = dense-only baseline.
     reranker: str = "none"  # none | bge | cohere (Day-37 precision stage). "none" = passthrough baseline.
@@ -202,6 +208,14 @@ class Settings:
             graph_entity_partial=os.getenv("SAGE_GRAPH_ENTITY_PARTIAL", "").strip().lower()
             in ("1", "true", "yes"),
             strategy=os.getenv("SAGE_STRATEGY", d.strategy),
+            agent_tools=tuple(
+                n.strip()
+                for n in os.getenv("SAGE_AGENT_TOOLS", ",".join(d.agent_tools)).split(",")
+                if n.strip()
+            ),
+            agent_rounds=int(os.getenv("SAGE_AGENT_ROUNDS", str(d.agent_rounds))),
+            agent_searches=int(os.getenv("SAGE_AGENT_SEARCHES", str(d.agent_searches))),
+            agent_max_tokens=int(os.getenv("SAGE_AGENT_MAX_TOKENS", str(d.agent_max_tokens))),
             assembly_order=os.getenv("SAGE_ASSEMBLY_ORDER", d.assembly_order),
             sparse_retriever=os.getenv("SAGE_SPARSE_RETRIEVER", d.sparse_retriever),
             reranker=os.getenv("SAGE_RERANKER", d.reranker),

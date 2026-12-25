@@ -153,6 +153,10 @@ class ModelQuotaExhausted(RuntimeError):
     """A model provider refused a call for quota or rate limit; waiting, not retrying, helps."""
 
 
+class EmptyCompletion(RuntimeError):
+    """The model answered with no text: a reasoning model that spent its budget thinking."""
+
+
 @runtime_checkable
 class ChatModel(Protocol):
     def complete(self, system: str, user: str) -> str:

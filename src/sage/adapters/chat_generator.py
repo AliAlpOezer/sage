@@ -25,6 +25,7 @@ from sage import openrouter
 from sage.config import OMNIROUTE_API_KEY, Settings
 from sage.factory import register_generator
 from sage.models import ScoredChunk
+from sage.ports import EmptyCompletion
 from sage.snapshot import read_manifest
 from sage.sources import SOURCES
 
@@ -130,7 +131,7 @@ class _ChatGenerator:
             # Reasoning models put their scratchpad in `reasoning_content` and only
             # then start the answer; hitting the ceiling first yields an empty
             # `content`, which reads like a refusal but is really truncation.
-            raise RuntimeError(
+            raise EmptyCompletion(
                 f"{self.model} returned an empty completion "
                 f"(finish_reason={body['choices'][0].get('finish_reason')!r}). "
                 "Raise SAGE_GENERATION_MAX_TOKENS - reasoning models spend the "

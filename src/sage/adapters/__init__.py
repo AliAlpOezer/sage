@@ -5,6 +5,7 @@ adapter modules to the imports below.
 """
 
 from sage.adapters import (  # noqa: F401
+    agent,
     bm25_store,
     chat_generator,
     chunkers,
