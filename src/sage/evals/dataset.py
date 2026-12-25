@@ -5,7 +5,7 @@ Schema — one JSON object per line in evals/ragset_v1.jsonl:
     question     str   the user question
     ground_truth str   HAND-WRITTEN reference answer (never AI-generated — protocol)
     source_urls  [str] doc URL(s) the answer comes from (human traceability + audit)
-    category     str   one of: easy | hard | multi-hop | unanswerable
+    category     str   one of CATEGORIES
     notes        str   optional (e.g. "day-25 failure case", "exact-identifier")
 
 ground_truth is the RAGAS `reference`; source_urls are for the human, not the metric.
@@ -15,7 +15,12 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CATEGORIES = {"easy", "hard", "multi-hop", "unanswerable"}
+CATEGORIES = {"easy", "hard", "multi-hop", "aggregate", "global", "unanswerable"}
+
+# The frozen page snapshot every arm is built from and every label refers to
+# (`sage.snapshot`, graph.md G9). Each store built from it is named after it, so a
+# collection from another crawl can never be scored as if it were this corpus.
+EVAL_SNAPSHOT = "langchain-2026-11-16"
 
 
 @dataclass(frozen=True)

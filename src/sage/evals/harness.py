@@ -16,11 +16,13 @@ Query-time knobs (top_k, assembly order) reuse the baseline collection — cheap
     uv run python -m sage.evals.harness run assembly-naive        # generate + score
     uv run python -m sage.evals.harness run baseline --phase score
     uv run python -m sage.evals.harness compare                   # -> runs/compare.md
+    uv run python -m sage.evals.harness retrieval baseline hybrid-rerank  # no LLM calls
 """
 
 import argparse
 import hashlib
 import json
+import logging
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -33,19 +35,16 @@ from sage import ingest as ingest_mod
 from sage.adapters.chat_generator import ANSWER_PROMPT_VERSION
 from sage.config import Settings
 from sage.evals.abstention import judge_abstention
-from sage.evals.dataset import load_triples
+from sage.evals.dataset import EVAL_SNAPSHOT, Triple, load_triples
 from sage.evals.judge import build_judge, default_metrics, default_run_config
+from sage.evals.retrieval import page_scores, report
 from sage.evals.scorecard import METRIC_COLS, METRIC_STAGE, RAGSET
+from sage.factory import make_strategy
 from sage.graph.extract import PROMPT_VERSION
 from sage.service import answer as pipeline_answer
 
 RUNS_DIR = Path("evals/runs")
 INDEX = RUNS_DIR / "index.jsonl"  # append-only longitudinal history
-
-# The frozen page snapshot every arm is built from (`sage.snapshot`, graph.md G9).
-# Each store built from it is named after it, so a collection ingested from an
-# earlier crawl can never be scored as if it were this corpus.
-EVAL_SNAPSHOT = "langchain-2026-11-16"
 
 # name -> (Settings overrides, one-line description). "baseline" is the reference.
 # assembly-naive is the Day-33 Lost-in-the-Middle control arm. chunk-* re-index,
@@ -83,6 +82,26 @@ VARIANTS: dict[str, tuple[dict, str]] = {
         {"chunker": "contextual", "collection": f"{EVAL_SNAPSHOT}-contextual"},
         "Day-38: LLM page blurb + breadcrumb prefix before embedding (needs ingest)",
     ),
+    "agent": (
+        {
+            "strategy": "agent",
+            "sparse_retriever": "bm25",
+            "reranker": "cohere",
+            "retrieve_k": 30,
+            "agent_tools": ("vector",),
+        },
+        "an LLM adds the searches one query misses; every search is hybrid-rerank",
+    ),
+    "agent-graph": (
+        {
+            "strategy": "agent",
+            "sparse_retriever": "bm25",
+            "reranker": "cohere",
+            "retrieve_k": 30,
+            "agent_tools": ("vector", "graph-local", "text2cypher"),
+        },
+        "the agent with the structural graph as two more tools",
+    ),
     "graph-local": (
         {"strategy": "graph-local"},
         "Neo4j structural graph: vector seeds, one hop out, RRF of similarity and support",
@@ -110,7 +129,6 @@ EVAL_CORPUS = {
     "sources": ("langchain",),
     "snapshot": EVAL_SNAPSHOT,
     "collection": EVAL_SNAPSHOT,
-    "qdrant_url": "",
     "sparse_retriever": "none",
     "reranker": "none",
 }
@@ -125,6 +143,11 @@ def variant_settings(name: str) -> Settings:
 
 def _strategy_config(settings: Settings) -> str:
     """The knobs that set what a strategy retrieves, for the run header."""
+    if settings.strategy == "agent":
+        return (
+            f"agent_tools={','.join(settings.agent_tools)} rounds={settings.agent_rounds} "
+            f"searches={settings.agent_searches}"
+        )
     if settings.strategy == "graph-local":
         return f"graph_seed_k={settings.graph_seed_k}"
     if settings.strategy == "graph-entity":
@@ -537,6 +560,43 @@ def cmd_compare() -> None:
     print(text)
 
 
+# --- retrieval: precision / recall / F1 against labeled pages, no LLM calls --------
+def _retrieved(name: str, triples: Sequence[Triple], resume: bool) -> dict[str, list[str]]:
+    """Question id -> source URLs of the chunks the variant returns, saved as they come in."""
+    settings = variant_settings(name)
+    if settings.strategy == "text2cypher":
+        raise SystemExit("text2cypher returns query rows, not pages: it has no page scores")
+    path = _run_dir(name) / "retrieval.jsonl"
+    if not resume:
+        path.unlink(missing_ok=True)
+    urls = {row["id"]: row["urls"] for row in _read_jsonl(path)}
+    todo = [t for t in triples if t.id not in urls]
+    strategy = make_strategy(settings) if todo else None
+    with path.open("a", encoding="utf-8") as f:
+        for triple in todo:
+            hits = strategy.retrieve(triple.question, settings.top_k)
+            urls[triple.id] = [hit.chunk.source_url for hit in hits]
+            f.write(json.dumps({"id": triple.id, "urls": urls[triple.id]}) + "\n")
+            f.flush()
+    print(f"[{name}] retrieved for {len(todo)} questions, {len(triples) - len(todo)} from an earlier run")
+    return urls
+
+
+def cmd_retrieval(names: Sequence[str], resume: bool = False) -> None:
+    """Score what each variant retrieves; the first one named is the reference."""
+    logging.basicConfig(level=logging.WARNING, format="%(message)s")
+    logging.getLogger("sage").setLevel(logging.INFO)
+    triples = [t for t in load_triples(RAGSET) if t.category != UNANSWERABLE and t.source_urls]
+    scores: dict[str, dict[str, tuple[float, ...]]] = {}
+    for name in names:
+        urls = _retrieved(name, triples, resume)
+        scores[name] = {t.id: page_scores(urls[t.id], t.source_urls) for t in triples}
+    text = report(scores, {t.id: t.category for t in triples})
+    text += f"\nSnapshot `{EVAL_SNAPSHOT}`, {datetime.now().astimezone().date().isoformat()}.\n"
+    (RUNS_DIR / "retrieval.md").write_text(text, encoding="utf-8")
+    print(text)
+
+
 def cmd_ingest(name: str) -> None:
     import asyncio
 
@@ -568,6 +628,9 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     sub.add_parser("compare")
+    p_ret = sub.add_parser("retrieval")
+    p_ret.add_argument("variants", nargs="+", choices=list(VARIANTS))
+    p_ret.add_argument("--resume", action="store_true", help="keep what an earlier run retrieved")
     p_ing = sub.add_parser("ingest")
     p_ing.add_argument("variant")
     p_run = sub.add_parser("run")
@@ -579,6 +642,8 @@ def main() -> None:
         cmd_list()
     elif args.cmd == "compare":
         cmd_compare()
+    elif args.cmd == "retrieval":
+        cmd_retrieval(args.variants, args.resume)
     elif args.cmd == "ingest":
         cmd_ingest(args.variant)
     elif args.cmd == "run":

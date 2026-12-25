@@ -18,12 +18,14 @@ against the **naive RAG baseline** with a hand-labeled eval set and four RAGAS m
 ## 1. Build the eval set (Day 30 — labeling is never delegated)
 
 ```bash
-uv run python -m sage.evals.label_helper     # (re)build the worksheet w/ excerpts
+uv run python -m sage.evals.label_helper v2   # build the worksheet (never overwrites one)
 # ... hand-write an answer on each A[id]: line you keep; leave blank to drop it ...
-uv run python -m sage.evals.build_ragset      # worksheet -> ragset_v1.jsonl
+uv run python -m sage.evals.build_ragset v2    # v1 triples + the labeled ones -> ragset_v2.jsonl
 ```
 
-Aim for 30–50 triples across `easy / hard / multi-hop / unanswerable`. For
+v2 (48 candidates drafted 2026-12-25: 33 multi-hop, 10 aggregate, 5 global) is waiting for
+labels. Once `ragset_v2.jsonl` exists, point `RAGSET` in `scorecard.py` at it.
+Aim for 75 answerable triples, which is what a 0.10 recall difference needs. For
 `unanswerable` the correct ground truth is a refusal ("Not covered in the corpus.").
 
 ## 2. Baseline scorecard (Day 31)
