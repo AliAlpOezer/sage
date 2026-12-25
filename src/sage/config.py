@@ -116,18 +116,25 @@ class Settings:
     agent_rounds: int = 2
     agent_searches: int = 3
     agent_max_tokens: int = 8000  # reasoning models think before the JSON starts
+    # The focused strategy: the model that plans the searches and picks the passages
+    # ("" = the generation model), and how many searches it may add to the question.
+    focus_model: str = ""
+    focus_queries: int = 3
     assembly_order: str = "edges"  # edges | naive (Day-33 Lost-in-the-Middle knob)
     sparse_retriever: str = "none"  # none | bm25 (Day-36 hybrid search). "none" = dense-only baseline.
     reranker: str = "none"  # none | bge | cohere (Day-37 precision stage). "none" = passthrough baseline.
     retrieve_k: int = 30  # width of the first-stage candidate set when a reranker is active
     cohere_api_key: str = ""
-    cohere_rerank_model: str = "rerank-v3.5"
+    cohere_rerank_model: str = "rerank-v5.0-pro"  # a trial key covers it: 1,000 calls a month
     omniroute_base_url: str = OMNIROUTE_BASE_URL
     generator: str = "omniroute"
     generation_model: str = ""  # "" = GENERATOR_DEFAULT_MODELS[generator]
     # Reasoning models spend this ceiling on thinking before the answer starts, so a
     # tight cap comes back as an empty completion rather than a short one.
     generation_max_tokens: int = 4000
+    # Set by strategies that use the chat model as a tool, not read from the environment.
+    generation_reasoning: bool = True
+    generation_temperature: float | None = None  # None = the provider's default
     judge_provider: str = "omniroute"  # omniroute | openrouter | groq | gemini
     judge_model: str = ""  # "" = JUDGE_DEFAULT_MODELS[judge_provider]
     judge_max_tokens: int = 4000
@@ -152,6 +159,11 @@ class Settings:
     def resolved_text2cypher_model(self) -> str:
         """The model that writes Cypher for text2cypher, after defaulting."""
         return self.text2cypher_model or self.resolved_generation_model
+
+    @property
+    def resolved_focus_model(self) -> str:
+        """The model that plans and selects for the focused strategy, after defaulting."""
+        return self.focus_model or self.resolved_generation_model
 
     @property
     def resolved_extract_model(self) -> str:
@@ -216,6 +228,8 @@ class Settings:
             agent_rounds=int(os.getenv("SAGE_AGENT_ROUNDS", str(d.agent_rounds))),
             agent_searches=int(os.getenv("SAGE_AGENT_SEARCHES", str(d.agent_searches))),
             agent_max_tokens=int(os.getenv("SAGE_AGENT_MAX_TOKENS", str(d.agent_max_tokens))),
+            focus_model=os.getenv("SAGE_FOCUS_MODEL", d.focus_model),
+            focus_queries=int(os.getenv("SAGE_FOCUS_QUERIES", str(d.focus_queries))),
             assembly_order=os.getenv("SAGE_ASSEMBLY_ORDER", d.assembly_order),
             sparse_retriever=os.getenv("SAGE_SPARSE_RETRIEVER", d.sparse_retriever),
             reranker=os.getenv("SAGE_RERANKER", d.reranker),

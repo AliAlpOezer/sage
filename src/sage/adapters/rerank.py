@@ -18,7 +18,7 @@ import numpy as np
 
 from sage.config import Settings
 from sage.factory import register_reranker
-from sage.models import Chunk, ScoredChunk
+from sage.models import ScoredChunk
 
 
 @register_reranker("none")
@@ -91,11 +91,6 @@ _RETRYABLE = (429, 500, 502, 503)
 _RETRY_WAITS = (2, 4, 8, 16, 32)
 
 
-def _situated(chunk: Chunk) -> str:
-    """The chunk under its page title and heading path, so it can be judged on its own."""
-    return " > ".join(filter(None, (chunk.title, chunk.section))) + "\n" + chunk.text
-
-
 @register_reranker("cohere")
 class CohereReranker:
     """Hosted cross-encoder via Cohere Rerank v2. No local model — the fix for the
@@ -111,7 +106,7 @@ class CohereReranker:
         if not self.api_key:
             raise ValueError("COHERE_API_KEY is not set (required for reranker=cohere)")
 
-        documents = [_situated(c.chunk) for c in chunks]
+        documents = [c.chunk.situated for c in chunks]
         payload = {"model": self.model, "query": question, "documents": documents}
         headers = {"Authorization": f"Bearer {self.api_key}"}
         with httpx.Client(timeout=60, headers=headers) as client:

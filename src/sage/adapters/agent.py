@@ -12,11 +12,11 @@ others (graph.md G30); each tool still answers from its own store and still rais
 store is down.
 """
 
-import json
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
+from sage.adapters.model_json import first_object
 from sage.adapters.rrf import fuse
 from sage.config import Settings
 from sage.factory import make_chat_model, make_strategy, register_strategy
@@ -62,12 +62,7 @@ class Search:
 
 def parse_searches(reply: str, tools: Sequence[str], limit: int) -> list[Search]:
     """The searches a reply asks for; raises ValueError if it holds no readable list."""
-    try:
-        # Only the first object counts: models add prose, or a second object, after it.
-        body, _ = json.JSONDecoder().raw_decode(reply[max(0, reply.find("{")) :])
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"the reply is not valid JSON: {exc.msg}") from None
-    items = body.get("searches") if isinstance(body, Mapping) else None
+    items = first_object(reply).get("searches")
     if not isinstance(items, list):
         raise ValueError('the reply has no "searches" list')  # noqa: TRY004 - a bad reply, not a bad call
     searches = [

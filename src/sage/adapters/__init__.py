@@ -10,6 +10,7 @@ from sage.adapters import (  # noqa: F401
     chat_generator,
     chunkers,
     contextual,
+    focused,
     graph_entity,
     graph_local,
     neo4j_store,

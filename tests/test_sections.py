@@ -4,7 +4,6 @@ from qdrant_client.models import Distance, PointStruct, VectorParams
 from sage.adapters import qdrant_store
 from sage.adapters.chunkers import RecursiveChunker
 from sage.adapters.qdrant_store import QdrantStore
-from sage.adapters.rerank import _situated
 from sage.config import Settings
 from sage.copy_collection import copy
 from sage.models import Chunk, Page
@@ -60,7 +59,7 @@ def test_no_chunks():
 
 def test_reranker_text_names_the_page_and_section():
     chunk = Chunk("i", "Handle them.", "u", "Agents", 0, "Agents > Errors")
-    assert _situated(chunk) == "Agents > Agents > Errors\nHandle them."
+    assert chunk.situated == "Agents > Agents > Errors\nHandle them."
 
 
 def test_copy_adds_sections_and_keywords_to_an_older_collection(monkeypatch):

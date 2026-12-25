@@ -78,6 +78,12 @@ def _render_excerpts(context: Sequence[ScoredChunk]) -> str:
     return "\n\n---\n\n".join(parts)
 
 
+def _temperature(settings: Settings) -> dict:
+    if settings.generation_temperature is None:
+        return {}
+    return {"temperature": settings.generation_temperature}
+
+
 class _ChatGenerator:
     """Shared POST /chat/completions loop. Subclasses supply url/model/auth."""
 
@@ -85,6 +91,7 @@ class _ChatGenerator:
     model: str
     max_tokens: int
     system: str
+    options: dict  # further request fields, such as a temperature
 
     def _client(self) -> httpx.Client:
         raise NotImplementedError
@@ -105,6 +112,7 @@ class _ChatGenerator:
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
+            **self.options,
         }
         with self._client() as client:
             for attempt in (1, 2, 3):
@@ -147,6 +155,7 @@ class OmniRouteGenerator(_ChatGenerator):
         self.model = settings.resolved_generation_model
         self.max_tokens = settings.generation_max_tokens
         self.system = system_prompt(settings)
+        self.options = _temperature(settings)
 
     def _client(self) -> httpx.Client:
         return httpx.Client(
@@ -173,6 +182,9 @@ class OpenRouterGenerator(_ChatGenerator):
         self.model = settings.resolved_generation_model
         self.max_tokens = settings.generation_max_tokens
         self.system = system_prompt(settings)
+        self.options = _temperature(settings)
+        if not settings.generation_reasoning:
+            self.options["reasoning"] = {"enabled": False}
         openrouter.key_ring(settings)  # fail at construction if no keys are configured
 
     def _client(self) -> httpx.Client:
