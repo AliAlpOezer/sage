@@ -19,6 +19,8 @@ class Chunk:
     source_url: str
     title: str
     position: int
+    # Heading path on the page ("Agents > Tools"); "" when unknown. Not part of the id.
+    section: str = ""
 
     @staticmethod
     def make_id(source_url: str, text: str) -> str:

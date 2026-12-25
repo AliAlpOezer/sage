@@ -12,6 +12,7 @@ from itertools import batched
 from sage.config import Settings
 from sage.factory import make_chunker, make_embedder, make_vector_store
 from sage.loader import load_pages
+from sage.sections import with_sections
 
 # Chunks embedded and upserted per round. Bounds peak memory (a vector is ~50 KB as
 # Python floats) and means an interrupted run keeps everything before the failure.
@@ -27,7 +28,7 @@ async def run(settings: Settings | None = None) -> None:
     pages = await load_pages(settings)
     print(f"fetched {len(pages)} pages")
 
-    chunks = [chunk for page in pages for chunk in chunker.chunk(page)]
+    chunks = [chunk for page in pages for chunk in with_sections(chunker.chunk(page))]
     print(f"chunked into {len(chunks)} chunks")
 
     done = 0
