@@ -218,6 +218,11 @@ learning trail.
 - The Mac's `.env` serves it: `SAGE_STRATEGY=focused`, `SAGE_FOCUS_MODEL`, `SAGE_TOP_K=8`.
   About $0.001 a question, and one of Cohere's 1,000 free calls a month. The Windows `.env`
   needs the same lines.
+- **These scores cover the LangChain docs only**, searched on their own (4,797 chunks). The app
+  searches six sites at once (24,218 chunks, LangChain is 20%). Five spot questions on the
+  others came back plausible on 2026-12-25, with two warning signs: a Ragas question was
+  answered from a Qdrant page, a Langfuse one mostly from a v2-to-v3 upgrade guide. Next:
+  labeled questions per site, scored on `tech-docs-hybrid`.
 - Not measured yet: faithfulness and answer relevancy of the answers written from it.
 - Extraction still 11 of 4,797 chunks (about 1,200 calls, estimated $2 on a small paid
   model). Not needed for the 0.9 target: the text pipeline
