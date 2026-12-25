@@ -19,6 +19,7 @@ import numpy as np
 from sage.config import Settings
 from sage.factory import register_reranker
 from sage.models import ScoredChunk
+from sage.ports import ModelQuotaExhausted
 
 
 @register_reranker("none")
@@ -112,6 +113,8 @@ class CohereReranker:
         with httpx.Client(timeout=60, headers=headers) as client:
             for wait in (*_RETRY_WAITS, None):
                 response = client.post(_COHERE_URL, json=payload)
+                if response.status_code == 429 and "/ month" in response.text:
+                    raise ModelQuotaExhausted("Cohere: the trial key's calls for this month are used up")
                 if response.status_code not in _RETRYABLE or wait is None:
                     break
                 time.sleep(wait)

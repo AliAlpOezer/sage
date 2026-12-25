@@ -114,8 +114,20 @@ def test_without_a_plan_the_question_is_searched_alone(build, plan):
     assert index.depths == [30]
 
 
+@pytest.mark.parametrize("first", ["[]", OFFLINE, BUSY, _picks(None), _picks(99)])
+def test_the_next_model_is_asked_when_one_picks_nothing(build, first):
+    strategy, *_ = build([_plan(), first, _picks(4)], {"q": "abcde"}, focus_model="a, b")
+    assert _ids(strategy.retrieve("q", 5)) == "d"
+
+
+def test_without_a_reranker_passages_found_by_several_searches_come_first(build, monkeypatch):
+    strategy, index, _ = build([_plan("p"), _picks(1, 2)], {"q": "abc", "p": "c"}, {"p": "c"})
+    monkeypatch.setattr(index, "rerank", lambda q, hits: (_ for _ in ()).throw(BUSY))
+    assert _ids(strategy.retrieve("q", 5)) == "ca"
+
+
 @pytest.mark.parametrize("selection", ["[]", OFFLINE, BUSY, _picks(None), _picks(99)])
-def test_without_a_selection_the_best_reranked_passages_come_back(build, selection):
+def test_without_a_selection_the_best_ranked_passages_come_back(build, selection):
     strategy, *_ = build([_plan(), selection], {"q": "abcde"})
     assert _ids(strategy.retrieve("q", 5)) == "abc"
 

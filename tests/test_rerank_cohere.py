@@ -4,6 +4,7 @@ import pytest
 from sage.adapters import rerank
 from sage.config import Settings
 from sage.models import Chunk, ScoredChunk
+from sage.ports import ModelQuotaExhausted
 
 HITS = [ScoredChunk(Chunk(str(i), f"text {i}", "u", "T", i), 0.5) for i in range(2)]
 
@@ -41,6 +42,15 @@ def test_a_limit_that_never_clears_raises(cohere):
     with pytest.raises(httpx.HTTPStatusError):
         reranker.rerank("q", HITS)
     assert sum(waits) > 60
+
+
+def test_a_used_up_month_is_not_waited_out(monkeypatch):
+    spent = httpx.MockTransport(lambda r: httpx.Response(429, text="limited to 1000 API calls / month"))
+    client = httpx.Client
+    monkeypatch.setattr(rerank.httpx, "Client", lambda **kw: client(transport=spent, **kw))
+    monkeypatch.setattr(rerank.time, "sleep", lambda s: pytest.fail("waited"))
+    with pytest.raises(ModelQuotaExhausted):
+        rerank.CohereReranker(Settings(cohere_api_key="k")).rerank("q", HITS)
 
 
 def test_a_client_error_is_not_retried(cohere):
