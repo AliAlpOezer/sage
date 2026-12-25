@@ -25,7 +25,7 @@ def test_report_compares_with_the_first_variant_per_category():
         "baseline": {"e1": page_scores(["x"], ["a"]), "m1": page_scores(["x"], ["a"])},
         "better": {"e1": page_scores(["a"], ["a"]), "m1": page_scores(["x"], ["a"])},
     }
-    text = report(scores, {"e1": "easy", "m1": "multi-hop"})
+    text = report(scores, {"e1": "easy", "m1": "multi-hop"}, "Title")
     easy = text.split("## easy")[1].split("##")[0]
     multi_hop = text.split("## multi-hop")[1]
     assert "+1.000 [+1.000, +1.000]" in easy

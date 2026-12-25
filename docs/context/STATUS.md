@@ -191,27 +191,37 @@ learning trail.
   `langchain-2026-11-16` (4,797, evals) both hold keyword vectors; `tech-docs` is the old
   dense-only collection. The app and the evals read only from the cloud. A suspended free
   cluster shows up as "connection reset by peer", not as an HTTP error.
-- **AuraDB is resumed and running** (29bd9238, 14,848 nodes, structural graph intact). Graph
-  strategies still cannot run on the Mac: its `.env` lacks the four `NEO4J_*` lines, which
-  the Windows `.env` should have. Alp copies them himself. Then score
-  `harness retrieval --resume hybrid-rerank agent agent-graph graph-local`.
-- `data/qdrant` on the Mac (546 MB) is no longer read by anything; deleting it needs Alp's
-  yes. It also holds the July collection `langchain-docs`, which is not in the cloud.
+- **AuraDB is live and connected from the Mac** (29bd9238; structural build of 2026-11-16
+  intact, plus the 11-chunk extraction). `graph-local` and `agent-graph` are scored:
+  `retrieval-evidence.md`. The Windows `dev/sage/.env` has no `NEO4J_*` lines (checked
+  2026-12-25); the values come from the credentials `.txt` Aura gave when the instance was
+  created. A bare `GraphDatabase.driver(NEO4J_URI)` fails on macOS too ("Unable to retrieve
+  routing information" hides a certificate error): use `neo4j_store.connect`.
+- `data/qdrant` was deleted from the Mac on 2026-12-25 with Alp's yes; the cloud is the only
+  copy, and the snapshots rebuild it.
 - Answer model: asked "What does create_agent return?" twice with the same excerpts, the
   free nemotron model declined once and answered correctly once. Retrieval is fixed for
   this question; the generator is the next weak spot.
 - Built and tested (212 tests, ruff clean): BM25 as sparse vectors in Qdrant, title and
   heading path for the reranker, `copy_collection`, `harness retrieval` (P/R/F1 with
   intervals, no judge), the `agent` strategy (G30), versioned labeling tools. On Qdrant Cloud,
-  `baseline`, `hybrid` and the served app are verified (same scores as locally); the agent
-  has only run on an earlier local store.
+  `baseline`, `hybrid`, `graph-local`, `agent-graph` and the served app have run; the
+  `rerank-cohere`, `hybrid-rerank` and `agent` rows come from an earlier local store.
 - `.env` now sets hybrid + rerank and `SAGE_COLLECTION=tech-docs-hybrid`; before, this Mac
   served plain dense search.
-- **Needs Alp's labels**: `evals/ragset_v2.worksheet.md`, 48 drafted questions (33 multi-hop,
-  10 aggregate, 5 global). Also review v1 labels from the July corpus: e011's page is gone,
-  and m016/m017 name pages whose content now sits on sibling pages.
-- Extraction still 11 of 4,797 chunks. Next after AuraDB: about 1,200 calls, estimated $2 on
-  a small paid model.
+- **Alp's target, 2026-12-25: retrieval F1 of at least 0.9 at the lowest cost.** The new
+  `focused` strategy gets 0.938 on the tuning half and 0.898 [0.828, 0.958] on 30 held-out
+  questions; the setup served before gets 0.767 and 0.686. Details: `retrieval-evidence.md`.
+- **Claude labels the eval questions** (Alp, 2026-12-25; replaces "labeling is never
+  delegated"). `evals/facts_v2.jsonl`: 64 questions, facts and passages, blind-checked. The
+  held-out half is spent: tuning further needs new held-out questions.
+- The Mac's `.env` serves it: `SAGE_STRATEGY=focused`, `SAGE_FOCUS_MODEL`, `SAGE_TOP_K=8`.
+  About $0.001 a question, and one of Cohere's 1,000 free calls a month. The Windows `.env`
+  needs the same lines.
+- Not measured yet: faithfulness and answer relevancy of the answers written from it.
+- Extraction still 11 of 4,797 chunks (about 1,200 calls, estimated $2 on a small paid
+  model). Not needed for the 0.9 target: the text pipeline
+  already finds 99.7% of the facts on the tuning half.
 - RAGAS scores (faithfulness, relevancy) were not re-run: every arm needs about 290 LLM
   calls under answer-v2. `compare.md` still shows July-corpus rows.
 

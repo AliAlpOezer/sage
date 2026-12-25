@@ -1,8 +1,9 @@
-"""Retrieval precision, recall and F1 against the hand-labeled source pages. No LLM judge.
+"""Retrieval precision, recall and F1 with intervals, and the older page-level score.
 
-Per answerable question, over the chunks a strategy returns: recall is the share of
-labeled pages reached, precision the share of chunks that come from a labeled page, F1
-their harmonic mean. Precision is a lower bound: an unlabeled page can hold the answer too.
+Page scores, per answerable question over the chunks a strategy returns: recall is the share
+of labeled pages reached, precision the share of chunks that come from a labeled page, F1
+their harmonic mean. They are a lower bound, because an unlabeled page can hold the answer
+too; `sage.evals.facts` scores the passages themselves.
 Differences are paired per question and reported with a bootstrap interval, because a
 handful of questions moves a mean far more than most changes do.
 """
@@ -40,14 +41,16 @@ def bootstrap(values: Sequence[float]) -> Interval:
     return Interval(float(data.mean()), float(low), float(high))
 
 
-def report(scores: dict[str, dict[str, tuple[float, ...]]], categories: dict[str, str]) -> str:
+def report(
+    scores: dict[str, dict[str, tuple[float, ...]]], categories: dict[str, str], title: str
+) -> str:
     """Markdown table over `scores[variant][question id]`; the first variant is the reference."""
     reference = next(iter(scores))
     groups = {"all": list(categories)}
     for name in sorted(set(categories.values())):
         groups[name] = [i for i, category in categories.items() if category == name]
 
-    lines = ["# Retrieval scorecard (no LLM judge)", ""]
+    lines = [f"# {title}", ""]
     for group, ids in groups.items():
         lines += [
             f"## {group} (n={len(ids)})",

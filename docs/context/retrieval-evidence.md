@@ -3,6 +3,51 @@ topic: retrieval-evidence
 updated: 2026-12-25
 ---
 
+## The `focused` strategy reaches F1 0.90 on held-out questions; the old setup gets 0.69
+
+Alp's target (2026-12-25): retrieval F1 of at least 0.9 at the lowest cost. Fact-level scores
+on 64 questions, `evals/runs/retrieval_dev.md` and `retrieval_test.md`:
+
+| variant | tuning half (34) | held-out half (30): R / P / F1 | passages |
+|---|---|---|---|
+| baseline (dense) | 0.584 | 0.637 / 0.507 / 0.538 | 5.0 |
+| hybrid-rerank (served before) | 0.767 | 0.801 / 0.660 / 0.686 | 5.0 |
+| hybrid-rerank-v5 (only a newer reranker) | 0.838 | 0.797 / 0.727 / 0.732 | 5.0 |
+| **focused (served now)** | **0.938** | **0.904 / 0.946 / 0.898** | 2.9 |
+
+Held-out F1 0.898 [0.828, 0.958]; gain over the old setup +0.212 [+0.121, +0.311]. So the
+target is met within the error of 30 questions, not proven. By kind, held out: multi-hop 0.93
+(n=23), broad questions 0.82 (n=4), lists 0.75 (n=3). The first run gave 0.894; four returned
+passages had never been labeled, a blind reviewer judged them and one was right.
+
+What it does: a small model adds up to 3 searches, dense and keyword search run for each,
+Cohere v5 reranks the union, and the model names the one passage that states each piece of
+information the answer needs. Only those are returned. What moved the tuning half: selection
+instead of a fixed five +0.05, the added searches +0.04 (facts present among the candidates
+0.950 -> 0.997), the prompt +0.015. Turning the model's reasoning off changed nothing
+measurable and cut 10 s to under 2.
+
+**The old 0.47 was largely the labels.** The same retrieval scores 0.470 on the July page
+labels and 0.767 on the fact labels. On those old labels `focused` gets 0.551: they name one
+page where several state the answer, so they cannot reach 0.9.
+
+Cost: about $0.001 a question (DeepSeek V4.1 Flash through OpenRouter) plus one Cohere call.
+The Cohere trial key allows 1,000 calls a month and 10 a minute; past that the app fails. The
+free chat models were rate-limited upstream or offline when tried, so they cannot serve this.
+
+Next, if more is wanted: list and broad questions. They need new questions first, because the
+held-out half has now been looked at.
+
+## How the labels were made, and how far to trust them
+
+Alp delegated labeling to Claude on 2026-12-25. For each question: the facts a complete answer
+needs, and every passage that states one, from a pool of dense, keyword and graph results
+(about 56 passages a question) plus searches of the whole snapshot. A second, stronger model
+re-judged 180 passages blind: 97% agreement on relevant or not, kappa 0.94. The halves and the
+rules were fixed before any score. No model in sage saw the labels, and none is a Claude model.
+Limits: no human has checked them; choosing the facts of a broad question is a judgment call.
+a101, a103, a104, a105, a108, a109 ask about the documentation's structure and are not scored.
+
 # Retrieval evidence - what moves recall, precision and F1
 
 Self-contained. Judge-free measurements on the golden set plus the literature check behind
@@ -29,6 +74,8 @@ Shipped code, top 5, `harness retrieval` on 2026-12-25 (`evals/runs/retrieval.md
 | rerank-cohere | 0.652 | 0.327 | 0.413 | 0.727 | +0.113 [+0.036, +0.201] |
 | hybrid-rerank (served) | 0.742 | 0.373 | 0.470 | 0.818 | +0.171 [+0.076, +0.270] |
 | agent (vector tool only) | 0.742 | 0.400 | 0.495 | 0.818 | +0.196 [+0.101, +0.295] |
+| graph-local (AuraDB) | 0.629 | 0.209 | 0.305 | 0.682 | +0.006 [-0.096, +0.095] |
+| agent-graph (graph tools added) | 0.720 | 0.400 | 0.493 | 0.818 | +0.194 [+0.101, +0.295] |
 
 Before these changes (answers recorded 2026-11-29): hybrid-rerank 0.697 / 0.273 / 0.367 /
 0.773, graph-local 0.629 / 0.209 / 0.305 / 0.682. The design was picked on the same 22
@@ -39,7 +86,7 @@ ranks that page 22nd and 27th, BM25 with the title 1st. The old tokenizer also s
 
 ## Splitting the question did not raise multi-hop recall, and the labels are part of why
 
-Multi-hop recall@5 is 0.458 for every arm, agent included (n=4). The agent does split
+Multi-hop recall@5 is 0.458 for every vector and agent arm (n=4). The agent does split
 questions sensibly (m017: "supervisor agent build workflow", "stream intermediate steps to
 UI frontend") and left 13 of 22 questions as one search. Against `hybrid-rerank` its F1 is
 +0.025 [0.000, +0.065]: not shown to help. But m016 is labeled `langchain/mcp` and gets
@@ -47,6 +94,17 @@ UI frontend") and left 13 of 22 questions as one search. Against `hybrid-rerank`
 subagent pages. The labels date from the July corpus and name one of several valid pages,
 so this set cannot judge the agent. Cost: up to 2 model calls and 4 rerank calls more per
 question; a Cohere trial key allows 10 a minute.
+
+## The graph finds some pages hybrid misses, but the agent rarely asks it
+
+Measured on AuraDB, 2026-12-25. `graph-local` alone has the best multi-hop recall (0.583
+against 0.458, n=4) and finds a labeled page `hybrid-rerank` misses on e007, m006 and m016.
+Keeping both lists (10 chunks) would give recall 0.803 against 0.742 at 5 chunks; part of
+that is only the longer list. Giving the agent the graph tools changed 2 of 22 questions:
+h002 gained (recall 0 to 0.5), e001 lost its page (1 to 0) in a run where a `text2cypher` result, which
+has no page URL, took one of the 5 slots. The agent mostly chose `vector`. Too few questions
+to call either way; next to try after the v2 labels: always run `graph-local` once beside
+the first search, and keep query rows out of the passage ranking.
 
 ## One-hop graph neighbours do not help as extra rerank candidates (yet)
 

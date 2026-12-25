@@ -3,6 +3,16 @@
 One entry per settled decision, newest first — stops an agent from cheerfully
 re-proposing something already rejected.
 
+### The app serves `focused`: a small paid model picks the passages
+Date: 2026-12-25 · Status: settled by Alp's target (F1 of at least 0.9 at the lowest cost) ·
+revisit-if the Cohere trial's 1,000 calls a month run out, or a free model gets reliable
+Retrieval F1 0.90 on held-out questions against 0.69 for hybrid + rerank
+(`retrieval-evidence.md`). Questions need 1 to 8 passages, so a fixed five costs precision
+or recall. About $0.001 a question. The reranker is now Cohere `rerank-v5.0-pro`, on the
+same free trial key.
+Rejected: a cut-off on the reranker's score (tuning half, F1 0.85 at best); free chat models
+(rate-limited or offline when tried); the `agent` loop (not scored on the fact labels).
+
 ### Keyword search runs in Qdrant as sparse vectors, not in process
 Date: 2026-12-25 · Status: settled (Alp: nothing that costs memory on the Mac) ·
 revisit-if the vector store is swapped for one without sparse vectors
@@ -18,7 +28,7 @@ Rejected: `rank_bm25` in memory (rebuilt per process from every chunk); Qdrant's
 (unmeasured, changes chunk ids, so graph and vector arms would no longer share chunks).
 
 ### The app serves hybrid (BM25 + dense, RRF) plus Cohere rerank
-Date: 2026-11-15 · Status: settled (Alp) · revisit-if `hybrid-rerank` scores below
+Date: 2026-11-15 · Status: superseded 2026-12-25 by `focused` (Alp) · revisit-if `hybrid-rerank` scores below
 `rerank-cohere` on the same generator and judge
 Same generator and judge, answerable n=22: context precision baseline 0.656, hybrid
 0.797, rerank-cohere 0.896; faithfulness and recall flat or slightly up. Answer relevancy

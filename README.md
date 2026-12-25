@@ -67,7 +67,7 @@ pipeline.
 | `SparseRetriever`   | Keyword search                            | `bm25`                                    |
 | `Reranker`          | Re-scores candidates with a cross-encoder | `cohere`, `bge`                           |
 | `GraphStore`        | Reads and writes the knowledge graph      | `neo4j` (AuraDB Free)                     |
-| `RetrievalStrategy` | Turns a question into ranked passages     | `vector`, `graph-local`, `graph-entity`, `text2cypher`, `agent` |
+| `RetrievalStrategy` | Turns a question into ranked passages     | `vector`, `focused`, `graph-local`, `graph-entity`, `text2cypher`, `agent` |
 | `Generator`         | Writes the answer                         | `openrouter`, `omniroute`                 |
 
 ## Retrieval strategies
@@ -77,7 +77,10 @@ passages. Each strategy stands on its own and is selected with `SAGE_STRATEGY`.
 
 - **`vector`** (default). Dense search in Qdrant. Optionally adds BM25 keyword search,
   merges both lists with Reciprocal Rank Fusion (RRF), and reranks the result with Cohere.
-  This is what the app serves today: hybrid search plus reranking.
+- **`focused`** (what the app serves today). A small model adds searches to the question,
+  hybrid search runs for each, Cohere reranks everything found, and the model keeps only the
+  passages that state the answer. Retrieval F1 on held-out questions: 0.90, against 0.69 for
+  hybrid search plus reranking and 0.54 for dense search alone.
 - **`graph-local`**. Starts from the passages closest to the question, then walks one hop
   through the knowledge graph: neighbouring passages, the rest of the section, linked
   pages, and passages that mention the same API symbol. A passage that several good
@@ -208,7 +211,7 @@ default and a short explanation. The ones you are most likely to change:
 | ---------------------- | ---------------- | ------------------------------------------------- |
 | `OPENROUTER_API_KEY_1` | (required)       | More keys (`_2`, `_3`, ...) rotate on rate limits |
 | `SAGE_GENERATOR`       | `omniroute`      | `openrouter`, or a local OmniRoute gateway        |
-| `SAGE_STRATEGY`        | `vector`         | `vector`, `graph-local`, `graph-entity`, `text2cypher`, `agent` |
+| `SAGE_STRATEGY`        | `vector`         | `vector`, `focused`, `graph-local`, `graph-entity`, `text2cypher`, `agent` |
 | `SAGE_SPARSE_RETRIEVER`| `none`           | `bm25` turns on hybrid search                     |
 | `SAGE_RERANKER`        | `none`           | `cohere` (needs `COHERE_API_KEY`)                 |
 | `SAGE_SOURCES`         | `langchain`      | Comma-separated doc sites to index                |

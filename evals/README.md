@@ -15,18 +15,26 @@ against the **naive RAG baseline** with a hand-labeled eval set and four RAGAS m
 | `runs/index.jsonl` | Append-only history — one row per scored run |
 | `runs/compare.md` | Latest run of every variant, delta vs baseline |
 
-## 1. Build the eval set (Day 30 — labeling is never delegated)
+## 1. Retrieval: facts, not pages
+
+`facts_v2.jsonl` holds 64 questions, each with the facts a complete answer needs and every
+passage that states one. Claude labeled them on 2026-12-25 (Alp's decision); a blind second
+reviewer agreed on 97% of 180 passages. Recall is the share of facts covered, precision the
+share of returned passages that state one.
 
 ```bash
-uv run python -m sage.evals.label_helper v2   # build the worksheet (never overwrites one)
-# ... hand-write an answer on each A[id]: line you keep; leave blank to drop it ...
-uv run python -m sage.evals.build_ragset v2    # v1 triples + the labeled ones -> ragset_v2.jsonl
+uv run python -m sage.evals.harness retrieval hybrid-rerank focused            # tuning half
+uv run python -m sage.evals.harness retrieval hybrid-rerank focused --split test
 ```
 
-v2 (48 candidates drafted 2026-12-25: 33 multi-hop, 10 aggregate, 5 global) is waiting for
-labels. Once `ragset_v2.jsonl` exists, point `RAGSET` in `scorecard.py` at it.
-Aim for 75 answerable triples, which is what a 0.10 recall difference needs. For
-`unanswerable` the correct ground truth is a refusal ("Not covered in the corpus.").
+Tune on the default half only. The 30 held-out questions were scored on 2026-12-25; a design
+chosen after looking at them needs new ones.
+
+## The v1 set (answers written by Alp)
+
+`ragset_v1.jsonl` is what the RAGAS scorecards below use: 22 answerable questions and 14 that
+the documentation does not answer. For those the right answer is a refusal. The v2 worksheet
+(`label_helper`, `build_ragset`) is superseded by `facts_v2.jsonl`.
 
 ## 2. Baseline scorecard (Day 31)
 

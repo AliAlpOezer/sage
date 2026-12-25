@@ -35,7 +35,8 @@ from sage import ingest as ingest_mod
 from sage.adapters.chat_generator import ANSWER_PROMPT_VERSION
 from sage.config import Settings
 from sage.evals.abstention import judge_abstention
-from sage.evals.dataset import EVAL_SNAPSHOT, Triple, load_triples
+from sage.evals.dataset import EVAL_SNAPSHOT, load_triples
+from sage.evals.facts import FactLabel, fact_scores, load_labels, unjudged
 from sage.evals.judge import build_judge, default_metrics, default_run_config
 from sage.evals.retrieval import page_scores, report
 from sage.evals.scorecard import METRIC_COLS, METRIC_STAGE, RAGSET
@@ -44,6 +45,7 @@ from sage.graph.extract import PROMPT_VERSION
 from sage.service import answer as pipeline_answer
 
 RUNS_DIR = Path("evals/runs")
+FACTS = Path("evals/facts_v2.jsonl")
 INDEX = RUNS_DIR / "index.jsonl"  # append-only longitudinal history
 
 # name -> (Settings overrides, one-line description). "baseline" is the reference.
@@ -59,7 +61,7 @@ VARIANTS: dict[str, tuple[dict, str]] = {
         "Day-37 precision stage, local BGE -- BLOCKED on this machine, see gotchas.md",
     ),
     "rerank-cohere": (
-        {"reranker": "cohere", "retrieve_k": 30},
+        {"reranker": "cohere", "cohere_rerank_model": "rerank-v3.5", "retrieve_k": 30},
         "Day-37 precision stage: retrieve 30 -> Cohere Rerank v2 -> keep top_k",
     ),
     "chunk-fixed": (
@@ -71,8 +73,28 @@ VARIANTS: dict[str, tuple[dict, str]] = {
         "Day-36: dense + BM25 -> RRF fusion (targets context_recall)",
     ),
     "hybrid-rerank": (
+        {
+            "sparse_retriever": "bm25",
+            "reranker": "cohere",
+            "cohere_rerank_model": "rerank-v3.5",
+            "retrieve_k": 30,
+        },
+        "what the app served until 2026-12-25: dense + BM25 -> RRF -> Cohere v3.5 -> keep top_k",
+    ),
+    "hybrid-rerank-v5": (
         {"sparse_retriever": "bm25", "reranker": "cohere", "retrieve_k": 30},
-        "what the app serves: dense + BM25 -> RRF -> Cohere Rerank -> keep top_k",
+        "the same with Cohere's v5 reranker",
+    ),
+    "focused": (
+        {
+            "strategy": "focused",
+            "sparse_retriever": "bm25",
+            "reranker": "cohere",
+            "retrieve_k": 30,
+            "focus_model": "deepseek/deepseek-v4.1-flash-1214",
+            "top_k": 8,
+        },
+        "planned searches -> Cohere v5 -> a small model keeps the passages that state the answer",
     ),
     "structural": (
         {"chunker": "structural", "collection": f"{EVAL_SNAPSHOT}-structural"},
@@ -87,6 +109,7 @@ VARIANTS: dict[str, tuple[dict, str]] = {
             "strategy": "agent",
             "sparse_retriever": "bm25",
             "reranker": "cohere",
+            "cohere_rerank_model": "rerank-v3.5",
             "retrieve_k": 30,
             "agent_tools": ("vector",),
         },
@@ -97,6 +120,7 @@ VARIANTS: dict[str, tuple[dict, str]] = {
             "strategy": "agent",
             "sparse_retriever": "bm25",
             "reranker": "cohere",
+            "cohere_rerank_model": "rerank-v3.5",
             "retrieve_k": 30,
             "agent_tools": ("vector", "graph-local", "text2cypher"),
         },
@@ -147,6 +171,11 @@ def _strategy_config(settings: Settings) -> str:
         return (
             f"agent_tools={','.join(settings.agent_tools)} rounds={settings.agent_rounds} "
             f"searches={settings.agent_searches}"
+        )
+    if settings.strategy == "focused":
+        return (
+            f"focus_model=`{settings.resolved_focus_model}` queries={settings.focus_queries} "
+            f"rerank=`{settings.cohere_rerank_model}`"
         )
     if settings.strategy == "graph-local":
         return f"graph_seed_k={settings.graph_seed_k}"
@@ -560,40 +589,69 @@ def cmd_compare() -> None:
     print(text)
 
 
-# --- retrieval: precision / recall / F1 against labeled pages, no LLM calls --------
-def _retrieved(name: str, triples: Sequence[Triple], resume: bool) -> dict[str, list[str]]:
-    """Question id -> source URLs of the chunks the variant returns, saved as they come in."""
+# --- retrieval: precision / recall / F1 against labeled facts and pages, no judge --------
+def _retrieved(name: str, labels: Sequence[FactLabel], resume: bool) -> dict[str, dict]:
+    """Question id -> the chunk ids and source URLs the variant returns, saved as they come in."""
     settings = variant_settings(name)
     if settings.strategy == "text2cypher":
-        raise SystemExit("text2cypher returns query rows, not pages: it has no page scores")
+        raise SystemExit("text2cypher returns query rows, not passages: it has no passage scores")
     path = _run_dir(name) / "retrieval.jsonl"
-    if not resume:
-        path.unlink(missing_ok=True)
-    urls = {row["id"]: row["urls"] for row in _read_jsonl(path)}
-    todo = [t for t in triples if t.id not in urls]
+    asked = {label.id for label in labels}
+    # Rows from before the fact labels hold no chunk ids and cannot be scored against them.
+    rows = {
+        row["id"]: row
+        for row in _read_jsonl(path)
+        if "chunks" in row and (resume or row["id"] not in asked)
+    }
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows.values()), encoding="utf-8")
+    todo = [label for label in labels if label.id not in rows]
     strategy = make_strategy(settings) if todo else None
     with path.open("a", encoding="utf-8") as f:
-        for triple in todo:
-            hits = strategy.retrieve(triple.question, settings.top_k)
-            urls[triple.id] = [hit.chunk.source_url for hit in hits]
-            f.write(json.dumps({"id": triple.id, "urls": urls[triple.id]}) + "\n")
+        for label in todo:
+            hits = strategy.retrieve(label.question, settings.top_k)
+            row = {
+                "id": label.id,
+                "chunks": [hit.chunk.id for hit in hits],
+                "urls": [hit.chunk.source_url for hit in hits],
+            }
+            rows[label.id] = row
+            f.write(json.dumps(row) + "\n")
             f.flush()
-    print(f"[{name}] retrieved for {len(todo)} questions, {len(triples) - len(todo)} from an earlier run")
-    return urls
+    print(f"[{name}] retrieved for {len(todo)} questions, {len(labels) - len(todo)} from an earlier run")
+    return rows
 
 
-def cmd_retrieval(names: Sequence[str], resume: bool = False) -> None:
-    """Score what each variant retrieves; the first one named is the reference."""
+def cmd_retrieval(names: Sequence[str], split: str = "dev", resume: bool = False) -> None:
+    """Score what each variant retrieves; the first one named is the reference.
+
+    Tune on "dev" only. "test" is the held-out half: score a finished variant on it, once.
+    """
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     logging.getLogger("sage").setLevel(logging.INFO)
-    triples = [t for t in load_triples(RAGSET) if t.category != UNANSWERABLE and t.source_urls]
-    scores: dict[str, dict[str, tuple[float, ...]]] = {}
-    for name in names:
-        urls = _retrieved(name, triples, resume)
-        scores[name] = {t.id: page_scores(urls[t.id], t.source_urls) for t in triples}
-    text = report(scores, {t.id: t.category for t in triples})
+    labels = [label for label in load_labels(FACTS) if label.split == split]
+    rows = {name: _retrieved(name, labels, resume) for name in names}
+    facts = {
+        name: {label.id: fact_scores(by_id[label.id]["chunks"], label) for label in labels}
+        for name, by_id in rows.items()
+    }
+    text = report(facts, {label.id: label.category for label in labels}, f"Retrieval, {split}: facts")
+    text += "\n| variant | passages per question | of them never judged (count as misses) |\n|---|---|---|\n"
+    for name, by_id in rows.items():
+        returned = sum(len(by_id[label.id]["chunks"]) for label in labels)
+        missed = sum(len(unjudged(by_id[label.id]["chunks"], label)) for label in labels)
+        text += f"| {name} | {returned / len(labels):.1f} | {missed} |\n"
+
+    # The July labels name one page per fact, often one of several right ones. Kept so the
+    # scores from before 2026-12-25 stay comparable; every question that has them is in dev.
+    paged = [t for t in load_triples(RAGSET) if t.source_urls and t.id in {label.id for label in labels}]
+    if paged:
+        pages = {
+            name: {t.id: page_scores(by_id[t.id]["urls"], t.source_urls) for t in paged}
+            for name, by_id in rows.items()
+        }
+        text += "\n" + report(pages, {t.id: "v1" for t in paged}, "Same runs, old page labels")
     text += f"\nSnapshot `{EVAL_SNAPSHOT}`, {datetime.now().astimezone().date().isoformat()}.\n"
-    (RUNS_DIR / "retrieval.md").write_text(text, encoding="utf-8")
+    (RUNS_DIR / f"retrieval_{split}.md").write_text(text, encoding="utf-8")
     print(text)
 
 
@@ -630,6 +688,7 @@ def main() -> None:
     sub.add_parser("compare")
     p_ret = sub.add_parser("retrieval")
     p_ret.add_argument("variants", nargs="+", choices=list(VARIANTS))
+    p_ret.add_argument("--split", choices=["dev", "test"], default="dev", help="test: held out")
     p_ret.add_argument("--resume", action="store_true", help="keep what an earlier run retrieved")
     p_ing = sub.add_parser("ingest")
     p_ing.add_argument("variant")
@@ -643,7 +702,7 @@ def main() -> None:
     elif args.cmd == "compare":
         cmd_compare()
     elif args.cmd == "retrieval":
-        cmd_retrieval(args.variants, args.resume)
+        cmd_retrieval(args.variants, args.split, args.resume)
     elif args.cmd == "ingest":
         cmd_ingest(args.variant)
     elif args.cmd == "run":
