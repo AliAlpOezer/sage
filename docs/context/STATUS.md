@@ -215,14 +215,21 @@ learning trail.
 - **Claude labels the eval questions** (Alp, 2026-12-25; replaces "labeling is never
   delegated"). `evals/facts_v2.jsonl`: 64 questions, facts and passages, blind-checked. The
   held-out half is spent: tuning further needs new held-out questions.
-- The Mac's `.env` serves it: `SAGE_STRATEGY=focused`, `SAGE_FOCUS_MODEL`, `SAGE_TOP_K=8`.
-  About $0.001 a question, and one of Cohere's 1,000 free calls a month. The Windows `.env`
-  needs the same lines.
-- **These scores cover the LangChain docs only**, searched on their own (4,797 chunks). The app
-  searches six sites at once (24,218 chunks, LangChain is 20%). Five spot questions on the
-  others came back plausible on 2026-12-25, with two warning signs: a Ragas question was
-  answered from a Qdrant page, a Langfuse one mostly from a v2-to-v3 upgrade guide. Next:
-  labeled questions per site, scored on `tech-docs-hybrid`.
+- **Free models only** (Alp, 2026-12-25; credit is the last resort). The app serves `focused`
+  on them: 0.931 tuning, 0.872 held out, and 0.947 [0.901, 0.984] on 48 new questions about
+  Langfuse, Neo4j, Qdrant and Ragas, searching all six sites. Only the query embedding
+  costs credit, a tiny fraction of a cent.
+- The Mac's `.env`: `SAGE_STRATEGY=focused`, `SAGE_TOP_K=8`,
+  `SAGE_FOCUS_MODEL=particle-ai/particle-1:free,nvidia/nemotron-3.5-super-vl:free` (the second
+  is the backup). The Windows `.env` needs the same lines. Each question uses one of Cohere's
+  1,000 free calls a month; about 560 are used in December.
+- **Only the embeddings cover all six sites.** The Neo4j graph holds the 192 LangChain pages,
+  and entity extraction has run on 11 passages in total (checked in the databases 2026-12-25).
+  The other five sites have no snapshot in `data/snapshots` to build a graph from.
+- **The graph does not raise F1**: it holds none of the 34 facts (of 255) the served search
+  misses, and 26 of those were found but not picked (`retrieval-evidence.md`). Its use is
+  questions about the documentation itself (counts, links, "which pages"), through
+  `text2cypher`, not scored yet. More F1 has to come from the picking step.
 - Not measured yet: faithfulness and answer relevancy of the answers written from it.
 - Extraction still 11 of 4,797 chunks (about 1,200 calls, estimated $2 on a small paid
   model). Not needed for the 0.9 target: the text pipeline

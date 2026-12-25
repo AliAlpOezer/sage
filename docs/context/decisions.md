@@ -3,15 +3,17 @@
 One entry per settled decision, newest first — stops an agent from cheerfully
 re-proposing something already rejected.
 
-### The app serves `focused`: a small paid model picks the passages
-Date: 2026-12-25 · Status: settled by Alp's target (F1 of at least 0.9 at the lowest cost) ·
-revisit-if the Cohere trial's 1,000 calls a month run out, or a free model gets reliable
-Retrieval F1 0.90 on held-out questions against 0.69 for hybrid + rerank
-(`retrieval-evidence.md`). Questions need 1 to 8 passages, so a fixed five costs precision
-or recall. About $0.001 a question. The reranker is now Cohere `rerank-v5.0-pro`, on the
-same free trial key.
-Rejected: a cut-off on the reranker's score (tuning half, F1 0.85 at best); free chat models
-(rate-limited or offline when tried); the `agent` loop (not scored on the fact labels).
+### The app serves `focused`: a small free model picks the passages
+Date: 2026-12-25 · Status: settled by Alp (F1 of at least 0.9; free models, credit only as the
+last resort) · revisit-if the Cohere trial's 1,000 calls a month run out, or both free models go
+Retrieval F1 0.87 on held-out LangChain questions and 0.95 on the other sites, against 0.69
+and 0.63 for hybrid + rerank (`retrieval-evidence.md`). Questions need 1 to 8 passages, so a
+fixed five costs precision or recall. Free models get rate-limited, so `SAGE_FOCUS_MODEL` takes
+backups and a failed call falls back to the reranked list. The reranker is now Cohere
+`rerank-v5.0-pro`, on the same free trial key.
+Rejected: DeepSeek V4.1 Flash (0.90 held out, a gain within the noise, for about $0.001 a
+question); a cut-off on the reranker's score (tuning half, F1 0.85 at best); the `agent` loop (not
+scored on the fact labels).
 
 ### Keyword search runs in Qdrant as sparse vectors, not in process
 Date: 2026-12-25 · Status: settled (Alp: nothing that costs memory on the Mac) ·

@@ -46,6 +46,7 @@ from sage.service import answer as pipeline_answer
 
 RUNS_DIR = Path("evals/runs")
 FACTS = Path("evals/facts_v2.jsonl")
+FACTS_SITES = Path("evals/facts_sites.jsonl")
 INDEX = RUNS_DIR / "index.jsonl"  # append-only longitudinal history
 
 # name -> (Settings overrides, one-line description). "baseline" is the reference.
@@ -95,6 +96,17 @@ VARIANTS: dict[str, tuple[dict, str]] = {
             "top_k": 8,
         },
         "planned searches -> Cohere v5 -> a small model keeps the passages that state the answer",
+    ),
+    "focused-free": (
+        {
+            "strategy": "focused",
+            "sparse_retriever": "bm25",
+            "reranker": "cohere",
+            "retrieve_k": 30,
+            "focus_model": "particle-ai/particle-1:free,nvidia/nemotron-3.5-super-vl:free",
+            "top_k": 8,
+        },
+        "what the app serves: focused on free models only",
     ),
     "structural": (
         {"chunker": "structural", "collection": f"{EVAL_SNAPSHOT}-structural"},
@@ -155,14 +167,24 @@ EVAL_CORPUS = {
     "collection": EVAL_SNAPSHOT,
     "sparse_retriever": "none",
     "reranker": "none",
+    "top_k": 5,
 }
 
 
-def variant_settings(name: str) -> Settings:
+# The six documentation sites the app serves, searched together, for the "sites" questions.
+SERVED_CORPUS = {
+    **EVAL_CORPUS,
+    "sources": ("langchain", "langfuse", "qdrant", "neo4j", "neo4j-graphrag", "ragas"),
+    "snapshot": "",
+    "collection": "tech-docs-hybrid",
+}
+
+
+def variant_settings(name: str, corpus: dict = EVAL_CORPUS) -> Settings:
     if name not in VARIANTS:
         raise SystemExit(f"unknown variant {name!r}; try: {', '.join(VARIANTS)}")
     overrides, _ = VARIANTS[name]
-    return replace(Settings.from_env(), **{**EVAL_CORPUS, **overrides})
+    return replace(Settings.from_env(), **{**corpus, **overrides})
 
 
 def _strategy_config(settings: Settings) -> str:
@@ -590,9 +612,11 @@ def cmd_compare() -> None:
 
 
 # --- retrieval: precision / recall / F1 against labeled facts and pages, no judge --------
-def _retrieved(name: str, labels: Sequence[FactLabel], resume: bool) -> dict[str, dict]:
+def _retrieved(
+    name: str, labels: Sequence[FactLabel], resume: bool, corpus: dict
+) -> dict[str, dict]:
     """Question id -> the chunk ids and source URLs the variant returns, saved as they come in."""
-    settings = variant_settings(name)
+    settings = variant_settings(name, corpus)
     if settings.strategy == "text2cypher":
         raise SystemExit("text2cypher returns query rows, not passages: it has no passage scores")
     path = _run_dir(name) / "retrieval.jsonl"
@@ -625,11 +649,13 @@ def cmd_retrieval(names: Sequence[str], split: str = "dev", resume: bool = False
     """Score what each variant retrieves; the first one named is the reference.
 
     Tune on "dev" only. "test" is the held-out half: score a finished variant on it, once.
+    "sites" asks about the other products and searches all six sites, as the app does.
     """
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     logging.getLogger("sage").setLevel(logging.INFO)
-    labels = [label for label in load_labels(FACTS) if label.split == split]
-    rows = {name: _retrieved(name, labels, resume) for name in names}
+    source, corpus = (FACTS_SITES, SERVED_CORPUS) if split == "sites" else (FACTS, EVAL_CORPUS)
+    labels = [label for label in load_labels(source) if label.split == split]
+    rows = {name: _retrieved(name, labels, resume, corpus) for name in names}
     facts = {
         name: {label.id: fact_scores(by_id[label.id]["chunks"], label) for label in labels}
         for name, by_id in rows.items()
@@ -650,7 +676,7 @@ def cmd_retrieval(names: Sequence[str], split: str = "dev", resume: bool = False
             for name, by_id in rows.items()
         }
         text += "\n" + report(pages, {t.id: "v1" for t in paged}, "Same runs, old page labels")
-    text += f"\nSnapshot `{EVAL_SNAPSHOT}`, {datetime.now().astimezone().date().isoformat()}.\n"
+    text += f"\nCollection `{corpus['collection']}`, {datetime.now().astimezone().date().isoformat()}.\n"
     (RUNS_DIR / f"retrieval_{split}.md").write_text(text, encoding="utf-8")
     print(text)
 
@@ -688,7 +714,7 @@ def main() -> None:
     sub.add_parser("compare")
     p_ret = sub.add_parser("retrieval")
     p_ret.add_argument("variants", nargs="+", choices=list(VARIANTS))
-    p_ret.add_argument("--split", choices=["dev", "test"], default="dev", help="test: held out")
+    p_ret.add_argument("--split", choices=["dev", "test", "sites"], default="dev", help="test: held out")
     p_ret.add_argument("--resume", action="store_true", help="keep what an earlier run retrieved")
     p_ing = sub.add_parser("ingest")
     p_ing.add_argument("variant")

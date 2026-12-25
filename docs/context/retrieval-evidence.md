@@ -3,6 +3,53 @@ topic: retrieval-evidence
 updated: 2026-12-25
 ---
 
+## The graph would add none of the facts `focused` still misses
+
+Measured 2026-12-25 on the fact labels, because Alp expected the graph to win on recall. Recall
+at 5 passages, tuning / held out: graph-local 0.638 / 0.594, dense 0.718 / 0.637, hybrid-rerank
+0.826 / 0.801, focused-free 0.936 / 0.879. At 30 passages the graph reaches 0.871, dense 0.905.
+The July page labels had shown the opposite (graph 0.629, dense 0.538).
+
+The graph does find other things: its top 5 state a fact that hybrid-rerank's top 5 lack on 8 of
+64 questions, and m124 is complete only there. But planned searches now find those too. Of 255
+facts, `focused-free` returns 221. Of the 34 it misses, 26 were among its candidates and the
+model did not pick them; the graph's top 30 hold none of the other 8. So more F1 has to come
+from the picking step (11 of the 34 are one question, the list of 22 middleware, a102).
+The candidate count is a lower bound: the held-out half was checked without planned searches.
+
+Not covered: the graph tested is the structural one (pages, sections, links, code symbols). An
+entity graph is untested, with the same 8 facts as its ceiling here. The graph's own ground is
+questions no passage answers, such as "how many pages link to the persistence page" (22, one
+Cypher query). a101, a103, a104, a105, a108, a109 are of that kind and still unscored.
+
+## On free models `focused` gets F1 0.95 on the other five sites and 0.87 held out on LangChain
+
+Measured 2026-12-25, after Alp ruled out spending credit. Same strategy, `focus_model` =
+`particle-ai/particle-1:free` with `nvidia/nemotron-3.5-super-vl:free` as backup
+(variant `focused-free`, now served). F1, with recall / precision for the free arm:
+
+| variant | LangChain tuning (34) | LangChain held out (30) | other sites (48) |
+|---|---|---|---|
+| baseline (dense) | 0.584 | 0.538 | 0.376 |
+| hybrid-rerank | 0.767 | 0.686 | 0.625 |
+| focused, paid DeepSeek | 0.938 | 0.898 | not run |
+| **focused-free** | **0.931** (0.936 / 0.935) | **0.872** (0.879 / 0.911) | **0.947** (0.977 / 0.932) |
+
+The other sites: 12 new questions each on Langfuse 0.90, Neo4j 0.98, Qdrant 0.99, Ragas 0.93;
+all 48 together [0.901, 0.984]. They search `tech-docs-hybrid`, all six sites at once, as the app
+does, and nothing was tuned on them. Every returned passage came from the asked product's site.
+`evals/runs/retrieval_sites.md`. Unjudged passages count as misses (7 there, 4 held out).
+
+Limits: the site questions were written from randomly drawn pages, so an answer always exists
+and 28 of 48 are simple lookups; expect less on vague questions. The LangChain questions still
+ran on LangChain alone. Labels made as for v2; a blind reviewer agreed on 98% of 188
+passages (kappa 0.97).
+
+Free models tried for picking the passages, tuning half: particle-1 0.949, nemotron-3.5-super-vl
+0.893, nemotron-3.5-lightning 0.792; both Gemma 4 models were rate-limited for everyone, and
+glm-5.3, intellect-4 and flint-v1.1 returned HTTP errors. Nemotron leaves quotes unescaped in
+its JSON; the passage numbers are read anyway.
+
 ## The `focused` strategy reaches F1 0.90 on held-out questions; the old setup gets 0.69
 
 Alp's target (2026-12-25): retrieval F1 of at least 0.9 at the lowest cost. Fact-level scores

@@ -5,8 +5,9 @@ states each one. Recall is the share of facts some returned passage states; prec
 the share of returned passages that state at least one. Unlike page labels, this does not
 punish a right passage for sitting on another page than the one the labeler had in mind.
 
-Labels live in `evals/facts_v2.jsonl`, one question per line. Claude wrote them on
-2026-12-25 from the frozen snapshot (Alp's decision); no model inside sage may read them.
+Labels live in `evals/facts_v2.jsonl` (LangChain) and `evals/facts_sites.jsonl` (the other
+sites), one question per line. Claude wrote them on 2026-12-25 from the indexed passages
+(Alp's decision); no model inside sage may read them.
 """
 
 import json
