@@ -6,14 +6,18 @@
 3. The model lists the pieces of information the answer needs and names the one passage that
    states each. Only those come back, so `k` is a ceiling here, not a target.
 
-A model reply that cannot be used never loses the question: without a plan the question is
-searched alone, without a selection the best reranked passages are returned.
+A model that is busy, offline or replies with nonsense never loses the question: without a
+plan the question is searched alone, without a selection the best reranked passages are
+returned. Free models do all three now and then, so `focus_model` can name backups.
 """
 
 import asyncio
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import replace
+
+import httpx
 
 from sage.adapters.model_json import first_object
 from sage.config import Settings
@@ -26,7 +30,7 @@ from sage.factory import (
     register_strategy,
 )
 from sage.models import ScoredChunk
-from sage.ports import EmptyCompletion, EmptyIndex
+from sage.ports import EmptyCompletion, EmptyIndex, ModelQuotaExhausted
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +39,8 @@ _ADDED_K = 20
 # Passages the model chooses from, best reranked first.
 _CHOICES = 30
 _WITHOUT_SELECTION = 3
+
+_NO_HELP = (ValueError, EmptyCompletion, ModelQuotaExhausted, httpx.HTTPError)
 
 _PLAN = """\
 You write search queries for a technical documentation search engine that combines keyword and semantic search.
@@ -67,10 +73,17 @@ def parse_queries(reply: str, limit: int) -> list[str]:
 
 def parse_selection(reply: str, choices: int) -> list[int]:
     """Indexes of the chosen passages, in the order of the pieces they state."""
-    needs = first_object(reply).get("needs")
-    if not isinstance(needs, list):
-        raise ValueError('the reply has no "needs" list')  # noqa: TRY004 - a bad reply, not a bad call
-    numbers = [need.get("passage") for need in needs if isinstance(need, dict)]
+    try:
+        needs = first_object(reply).get("needs")
+    except ValueError:
+        # Small models leave quotes unescaped in "info"; the numbers are still readable.
+        numbers = [int(n) for n in re.findall(r'"passage"\s*:\s*(\d+)', reply)]
+        if not numbers:
+            raise
+    else:
+        if not isinstance(needs, list):
+            raise ValueError('the reply has no "needs" list')  # noqa: TRY004 - a bad reply, not a bad call
+        numbers = [need.get("passage") for need in needs if isinstance(need, dict)]
     return list(dict.fromkeys(n - 1 for n in numbers if type(n) is int and 1 <= n <= choices))
 
 
@@ -84,10 +97,12 @@ class FocusedStrategy:
             make_sparse_retriever(settings) if settings.sparse_retriever != "none" else None
         )
         self.reranker = make_reranker(settings)
+        model, *backups = [name.strip() for name in settings.resolved_focus_model.split(",")]
         self.model = make_chat_model(
             replace(
                 settings,
-                generation_model=settings.resolved_focus_model,
+                generation_model=model,
+                generation_backups=tuple(backups),
                 generation_reasoning=False,
                 generation_temperature=0.0,
             )
@@ -106,8 +121,8 @@ class FocusedStrategy:
         try:
             reply = self.model.complete(_PLAN.format(limit=limit), f"Question: {question}")
             queries = parse_queries(reply, limit)
-        except (ValueError, EmptyCompletion) as exc:
-            log.warning("searching the question alone, unusable plan: %s", exc)
+        except _NO_HELP as exc:
+            log.warning("searching the question alone, no plan: %s", exc)
             return []
         log.info("focused searches: %s", queries)
         return queries
@@ -130,7 +145,7 @@ class FocusedStrategy:
         try:
             reply = self.model.complete(_SELECT, f"Question: {question}\n\n{passages}")
             chosen = parse_selection(reply, len(ranked))
-        except (ValueError, EmptyCompletion) as exc:
-            log.warning("keeping the best reranked passages, unusable selection: %s", exc)
+        except _NO_HELP as exc:
+            log.warning("keeping the best reranked passages, no selection: %s", exc)
             chosen = []
         return [ranked[i] for i in chosen] or list(ranked[:_WITHOUT_SELECTION])

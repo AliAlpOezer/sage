@@ -1,12 +1,14 @@
 import json
 
+import httpx
 import pytest
 
 from sage.adapters import focused
+from sage.adapters.chat_generator import OpenRouterGenerator
 from sage.adapters.focused import FocusedStrategy, parse_selection
 from sage.config import Settings
 from sage.models import Chunk, ScoredChunk
-from sage.ports import EmptyCompletion, EmptyIndex
+from sage.ports import EmptyCompletion, EmptyIndex, ModelQuotaExhausted
 
 
 def _hit(name: str) -> ScoredChunk:
@@ -19,6 +21,10 @@ def _plan(*queries: str) -> str:
 
 def _picks(*passages: int | None) -> str:
     return json.dumps({"needs": [{"info": "?", "passage": p} for p in passages]})
+
+
+BUSY = ModelQuotaExhausted("rate-limited")
+OFFLINE = httpx.ConnectError("offline")
 
 
 class FakeIndex:
@@ -101,14 +107,14 @@ def test_k_is_a_ceiling(build):
     assert _ids(strategy.retrieve("q", 2)) == "ab"
 
 
-@pytest.mark.parametrize("plan", ["no json", EmptyCompletion("cut off"), '{"queries": "x"}'])
+@pytest.mark.parametrize("plan", ["no json", EmptyCompletion("cut off"), '{"queries": "x"}', BUSY])
 def test_without_a_plan_the_question_is_searched_alone(build, plan):
     strategy, index, _ = build([plan, _picks(2)], {"q": "ab"})
     assert _ids(strategy.retrieve("q", 5)) == "b"
     assert index.depths == [30]
 
 
-@pytest.mark.parametrize("selection", ["[]", EmptyCompletion("cut off"), _picks(None), _picks(99)])
+@pytest.mark.parametrize("selection", ["[]", OFFLINE, BUSY, _picks(None), _picks(99)])
 def test_without_a_selection_the_best_reranked_passages_come_back(build, selection):
     strategy, *_ = build([_plan(), selection], {"q": "abcde"})
     assert _ids(strategy.retrieve("q", 5)) == "abc"
@@ -129,3 +135,17 @@ def test_an_empty_store_says_so(build):
 def test_selection_ignores_what_is_not_a_passage_number():
     reply = '{"needs": [{"passage": true}, {"passage": "2"}, {"passage": 0}, {"passage": 2}, 7]}'
     assert parse_selection(reply, 3) == [1]
+
+
+def test_backup_models_travel_with_the_request(monkeypatch):
+    seen = []
+    monkeypatch.setattr(focused, "make_chat_model", lambda s: seen.append(OpenRouterGenerator(s)))
+    for name in ("make_embedder", "make_vector_store", "make_reranker"):
+        monkeypatch.setattr(focused, name, lambda s: None)
+    FocusedStrategy(Settings(focus_model="a:free, b:free", openrouter_api_keys=(("K", "k"),)))
+    assert (seen[0].model, seen[0].options["models"]) == ("a:free", ["a:free", "b:free"])
+
+
+def test_a_selection_with_broken_json_still_gives_its_numbers():
+    reply = '{"needs": [{"info": "pass "k" as 3", "passage": 2}, {"info": "x", "passage": null}, {"info": "y", "passage": 1}]}'
+    assert parse_selection(reply, 5) == [1, 0]

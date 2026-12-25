@@ -185,6 +185,9 @@ class OpenRouterGenerator(_ChatGenerator):
         self.options = _temperature(settings)
         if not settings.generation_reasoning:
             self.options["reasoning"] = {"enabled": False}
+        if settings.generation_backups:
+            # OpenRouter moves down this list when a model is rate-limited or offline.
+            self.options["models"] = [self.model, *settings.generation_backups]
         openrouter.key_ring(settings)  # fail at construction if no keys are configured
 
     def _client(self) -> httpx.Client:

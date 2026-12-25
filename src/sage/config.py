@@ -116,8 +116,8 @@ class Settings:
     agent_rounds: int = 2
     agent_searches: int = 3
     agent_max_tokens: int = 8000  # reasoning models think before the JSON starts
-    # The focused strategy: the model that plans the searches and picks the passages
-    # ("" = the generation model), and how many searches it may add to the question.
+    # The focused strategy: the model that plans the searches and picks the passages, with
+    # comma-separated backups ("" = the generation model), and how many searches it may add.
     focus_model: str = ""
     focus_queries: int = 3
     assembly_order: str = "edges"  # edges | naive (Day-33 Lost-in-the-Middle knob)
@@ -135,6 +135,7 @@ class Settings:
     # Set by strategies that use the chat model as a tool, not read from the environment.
     generation_reasoning: bool = True
     generation_temperature: float | None = None  # None = the provider's default
+    generation_backups: tuple[str, ...] = ()  # OpenRouter only
     judge_provider: str = "omniroute"  # omniroute | openrouter | groq | gemini
     judge_model: str = ""  # "" = JUDGE_DEFAULT_MODELS[judge_provider]
     judge_max_tokens: int = 4000
