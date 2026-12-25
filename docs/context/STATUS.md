@@ -184,26 +184,27 @@ learning trail.
 - Two laptops: sage is not part of the 10-minute `agent-sync` (dotfiles and agent-memory
   only). It travels by pushing a branch to the public GitHub repo; `.env` and `data/` are
   per machine.
-
 - Alp: **everything runs on Qdrant Cloud and Neo4j AuraDB**, nothing that costs memory or
   storage on the Mac (rejects local Neo4j/Qdrant servers and local models, although this
   M1 Max with 64 GB could hold them). He approved the order in `retrieval-evidence.md`.
-- **Blocked on Alp, both clouds are down from here**: Qdrant Cloud resets connections
-  (as when suspended on 2026-11-29); `.env` on this Mac has no `NEO4J_*` values. The Claude
-  Chrome extension is not connected, so Claude cannot open the consoles.
-- When Qdrant is back (new URL/key in `.env` if the cluster was deleted), fill it from the
-  local copy, no embedding cost, then the app and evals work again:
-  `uv run python -m sage.copy_collection tech-docs --to tech-docs-hybrid` and
-  `uv run python -m sage.copy_collection langchain-2026-11-16`.
-  Until then nothing is served. `data/qdrant` (546 MB) is the only sure full copy of the
-  vectors: delete it only after the cloud counts match (24,216 and 4,797), and ask first.
-- When AuraDB is back: check the Build node; if it was recreated,
-  `SAGE_SNAPSHOT=langchain-2026-11-16 uv run python -m sage.graph.build` (2 min). Then score
+- **Qdrant Cloud is live**: `tech-docs-hybrid` (24,218 points, served) and
+  `langchain-2026-11-16` (4,797, evals) both hold keyword vectors; `tech-docs` is the old
+  dense-only collection. The app and the evals read only from the cloud. A suspended free
+  cluster shows up as "connection reset by peer", not as an HTTP error.
+- **AuraDB is resumed and running** (29bd9238, 14,848 nodes, structural graph intact). Graph
+  strategies still cannot run on the Mac: its `.env` lacks the four `NEO4J_*` lines, which
+  the Windows `.env` should have. Alp copies them himself. Then score
   `harness retrieval --resume hybrid-rerank agent agent-graph graph-local`.
+- `data/qdrant` on the Mac (546 MB) is no longer read by anything; deleting it needs Alp's
+  yes. It also holds the July collection `langchain-docs`, which is not in the cloud.
+- Answer model: asked "What does create_agent return?" twice with the same excerpts, the
+  free nemotron model declined once and answered correctly once. Retrieval is fixed for
+  this question; the generator is the next weak spot.
 - Built and tested (212 tests, ruff clean): BM25 as sparse vectors in Qdrant, title and
   heading path for the reranker, `copy_collection`, `harness retrieval` (P/R/F1 with
-  intervals, no judge), the `agent` strategy (G30), versioned labeling tools. Verified on a
-  temporary local store, never yet against the cloud.
+  intervals, no judge), the `agent` strategy (G30), versioned labeling tools. On Qdrant Cloud,
+  `baseline`, `hybrid` and the served app are verified (same scores as locally); the agent
+  has only run on an earlier local store.
 - `.env` now sets hybrid + rerank and `SAGE_COLLECTION=tech-docs-hybrid`; before, this Mac
   served plain dense search.
 - **Needs Alp's labels**: `evals/ragset_v2.worksheet.md`, 48 drafted questions (33 multi-hop,

@@ -1,9 +1,10 @@
-"""Copy a collection from an embedded Qdrant folder into the configured store.
+"""Copy a collection into the configured store, from that store or an embedded folder.
 
 Moves vectors to Qdrant Cloud without embedding anything again, and adds what an older
 collection lacks: keyword vectors and each chunk's section. Repeatable: points keep ids.
 
     uv run python -m sage.copy_collection tech-docs --to tech-docs-hybrid
+    uv run python -m sage.copy_collection langchain-2026-11-16 --from-path data/qdrant
 """
 
 import argparse
@@ -13,7 +14,7 @@ from itertools import batched
 
 from qdrant_client import QdrantClient
 
-from sage.adapters.qdrant_store import QdrantStore, chunk_of
+from sage.adapters.qdrant_store import QdrantStore, chunk_of, connect
 from sage.config import Settings
 from sage.models import Chunk
 from sage.sections import with_sections_by_page
@@ -52,14 +53,21 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("collection")
     parser.add_argument("--to", help="target collection (default: the same name)")
-    parser.add_argument("--from-path", default="data/qdrant", help="embedded store to read")
+    parser.add_argument("--from-path", help="embedded store to read (default: the configured store)")
     args = parser.parse_args()
     name = args.to or args.collection
-    if not settings.qdrant_url and settings.qdrant_path == args.from_path and name == args.collection:
-        raise SystemExit("source and target are the same collection: set SAGE_QDRANT_URL or --to")
+    same_store = not args.from_path or (
+        not settings.qdrant_url and args.from_path == settings.qdrant_path
+    )
+    if same_store and name == args.collection:
+        raise SystemExit("source and target are the same collection: name another with --to")
 
     target = QdrantStore(replace(settings, collection=name))
-    copied = copy(QdrantClient(path=args.from_path), args.collection, target)
+    # An embedded store allows one client per folder, so the same store shares the target's.
+    source = target.client if same_store else connect(
+        replace(settings, qdrant_url="", qdrant_path=args.from_path)
+    )
+    copied = copy(source, args.collection, target)
     held = target.count()
     print(f"{name} now holds {held} points")
     if held < copied:
