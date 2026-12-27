@@ -195,7 +195,10 @@ def variant_settings(name: str, corpus: dict = EVAL_CORPUS) -> Settings:
     if name not in VARIANTS:
         raise SystemExit(f"unknown variant {name!r}; try: {', '.join(VARIANTS)}")
     overrides, _ = VARIANTS[name]
-    return replace(Settings.from_env(), **{**corpus, **overrides})
+    settings = Settings.from_env()
+    # One model per run: an answer from a backup would not be comparable with the others.
+    model = settings.generation_model.split(",")[0].strip()
+    return replace(settings, **{"generation_model": model, **corpus, **overrides})
 
 
 def _strategy_config(settings: Settings) -> str:

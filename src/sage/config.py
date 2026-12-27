@@ -128,7 +128,8 @@ class Settings:
     cohere_rerank_model: str = "rerank-v5.0-pro"  # a trial key covers it: 1,000 calls a month
     omniroute_base_url: str = OMNIROUTE_BASE_URL
     generator: str = "omniroute"
-    generation_model: str = ""  # "" = GENERATOR_DEFAULT_MODELS[generator]
+    # "" = GENERATOR_DEFAULT_MODELS[generator]. With openrouter, comma-separated backups may follow.
+    generation_model: str = ""
     # Reasoning models spend this ceiling on thinking before the answer starts, so a
     # tight cap comes back as an empty completion rather than a short one.
     generation_max_tokens: int = 4000

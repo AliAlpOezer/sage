@@ -3,6 +3,19 @@
 One entry per settled decision, newest first — stops an agent from cheerfully
 re-proposing something already rejected.
 
+### INTELLECT-4 (free) writes the answers, DeepSeek V4.1 Flash is its backup
+Date: 2026-12-27 · Status: settled by measurement; Alp knows the backup is paid · revisit-if
+INTELLECT-4 stops being free, or a new model beats it in `evals.generators`
+Same passages and prompt for every model, 36 answerable and 14 unanswerable questions
+(`evals/runs/generators.md`). On the 35 questions both answered, INTELLECT-4 states 0.943 of the
+facts and Nemotron 3.5 Super (served until now) 0.905, a difference of +0.038 [+0.010, +0.070]. No wrong refusals, all
+14 unanswerable ones declined. It was busy for 15 of 50 calls, so it needs a backup: DeepSeek V4.1
+Flash never failed, takes 1.5 s instead of 5 and costs about $0.0001 an answer.
+Rejected: GLM 5.3 free (busy on all 50 calls); Particle-1 free (busy on 15, no better than
+Nemotron); Nemotron 3.5 Lightning (0.835); Qwen4 35B (0.928, but answered one unanswerable
+question); Kimi K3.2 Flash, Muse Ember 1.1 and Hy4.1 Flash (no measurable gain over DeepSeek).
+The models that plan and pick for `focused` are unchanged: changing them needs new labeled questions.
+
 ### No graph in retrieval, and no questions about the documentation itself
 Date: 2026-12-25 · Status: settled (Alp) · revisit-if questions appear whose facts text search
 does not find

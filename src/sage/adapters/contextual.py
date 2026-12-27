@@ -55,7 +55,7 @@ from pathlib import Path
 
 import httpx
 
-from sage.config import OMNIROUTE_API_KEY, Settings
+from sage.config import GENERATOR_DEFAULT_MODELS, OMNIROUTE_API_KEY, Settings
 from sage.factory import register_chunker
 from sage.models import Chunk, Page
 from sage.ports import Chunker
@@ -151,7 +151,12 @@ class PageBlurbs:
     def __init__(self, settings: Settings):
         self.path = Path(settings.contextual_blurb_cache)
         self.url = f"{settings.omniroute_base_url.rstrip('/')}/chat/completions"
-        self.model = settings.resolved_generation_model
+        # The blurbs go through OmniRoute whatever generator answers, so take a model it knows.
+        self.model = (
+            settings.resolved_generation_model
+            if settings.generator == "omniroute"
+            else GENERATOR_DEFAULT_MODELS["omniroute"]
+        )
         self.max_tokens = settings.contextual_blurb_max_tokens
         self.cache: dict[str, str] = {}
         if self.path.exists():
