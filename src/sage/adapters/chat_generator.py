@@ -179,15 +179,17 @@ class OpenRouterGenerator(_ChatGenerator):
     def __init__(self, settings: Settings):
         self.settings = settings
         self.url = f"{openrouter.OPENROUTER_BASE_URL}/chat/completions"
-        self.model = settings.resolved_generation_model
+        # Comma-separated: the first model answers, the others are its backups.
+        self.model, *backups = (m.strip() for m in settings.resolved_generation_model.split(","))
+        backups += settings.generation_backups
         self.max_tokens = settings.generation_max_tokens
         self.system = system_prompt(settings)
         self.options = _temperature(settings)
         if not settings.generation_reasoning:
             self.options["reasoning"] = {"enabled": False}
-        if settings.generation_backups:
+        if backups:
             # OpenRouter moves down this list when a model is rate-limited or offline.
-            self.options["models"] = [self.model, *settings.generation_backups]
+            self.options["models"] = [self.model, *backups]
         openrouter.key_ring(settings)  # fail at construction if no keys are configured
 
     def _client(self) -> httpx.Client:

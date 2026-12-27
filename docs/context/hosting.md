@@ -9,6 +9,21 @@ Alp, 2026-12-27: stop running it locally; put it on Cloudflare with Atlas as the
 sage as the backend. This ends the deferral of 2026-11-09. Limits and prices below are from
 Cloudflare's docs, read 2026-12-27.
 
+## Decided 2026-12-27 (Alp): sage runs on the Ubuntu box, Atlas on Cloudflare
+
+- **Box**: `alpiclawd`, on the tailnet. sage runs as `sage.service`, bound to 127.0.0.1:8000.
+  `sh deploy/deploy.sh alpiclawd` installs or updates it from this checkout.
+- **Atlas to sage**: a Cloudflare Tunnel from the box, reached through a Workers VPC binding named
+  `SAGE`. No open port, no public address, no domain needed. Workers VPC is in beta and free on
+  every plan (docs, 2026-12-27).
+- **Limits** (Alp wants these kept), in Atlas `lib/rate-limit.ts`: 5 questions a minute and 20 a day
+  per visitor, 250 a day for everyone; chat 10 a minute, 10 a day, 50 for everyone. They fit
+  OpenRouter's 1,000 free calls a day. All counts live in a Durable Object: Cloudflare's rate limiting
+  binding let 8 simultaneous questions through a limit of 5 on the live site.
+- Consequence accepted: when the box is off, asleep or offline, `/ask` shows an error.
+- Rejected: the paid plan for a sage container (next section); Tailscale Funnel (gives sage a
+  public address).
+
 ## Sage needs the Workers Paid plan ($5 a month), whichever way it is hosted there
 
 - **Container** (recommended): the FastAPI app runs unchanged in a Docker image behind a small
@@ -29,15 +44,19 @@ Cloudflare's docs, read 2026-12-27.
 - Cloudflare's docs recommend `vinext` (beta) for Next.js on Workers; OpenNext is the older way.
 - The checkout `../atlas` shows about 50 modified files. That is CRLF line endings, except
   `CLAUDE.md`, now an import of the untracked `AGENTS.md`, and small edits in two docs. Work
-  in a separate worktree so they stay untouched. Its branch `add-context-pack` is not pushed.
-- Atlas's chat defaults to Claude Haiku, but `.env.local` has no Anthropic key.
+  in a separate worktree so they stay untouched. Atlas's `main` is the deployed version.
+- The chat offers only models whose key is set; deployed, that is OpenRouter's free ones.
 
-## A public page spends the free model quota
+## State, 2026-12-27: live
 
-One question costs about three of OpenRouter's 1,000 free calls a day. Keep sage reachable only
-from Atlas (service binding, `workers_dev: false`) and put a rate limit on Atlas's API routes.
-
-## State
-
-Nothing is deployed. `wrangler` 4.177.0 is installed on the Mac and not logged in; Alp has to
-run `wrangler login` and choose the plan.
+- Atlas: https://atlas.alialp.workers.dev (Worker `atlas`, free plan). A real question went from the
+  browser through the tunnel to the box and back with sources in about 14 s.
+- Box `alpiclawd` (Ubuntu 24.04, 7.7 GB RAM): `sage.service` and `sage-tunnel.service`, both enabled
+  at boot. Code in `/opt/sage/app`, settings in `/etc/sage/sage.env`, tunnel token in
+  `/etc/sage/tunnel.token` (root only). `cloudflared` comes from Cloudflare's apt repository.
+- Cloudflare: tunnel `sage-box`, VPC service `sage` (127.0.0.1:8000 on the box), Worker secret
+  `OPENROUTER_API_KEY`.
+- Update sage: `sh deploy/deploy.sh alpiclawd` sends this checkout, no push needed. The tunnel unit
+  is installed by hand from `deploy/sage-tunnel.service`; the script does not touch it.
+- Update Atlas: `pnpm run deploy` in its checkout.
+- When `/ask` fails: is the box online, then `journalctl -u sage` and `journalctl -u sage-tunnel`.

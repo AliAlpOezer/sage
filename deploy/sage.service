@@ -1,0 +1,25 @@
+[Unit]
+Description=Sage RAG API (only on this machine; Atlas reaches it through the Cloudflare Tunnel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/sage/app
+# Keys and settings, written by deploy/deploy.sh from the .env next to the repo.
+EnvironmentFile=/etc/sage/sage.env
+ExecStart=/opt/sage/venv/bin/python -m uvicorn sage.api:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+MemoryMax=1G
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
