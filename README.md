@@ -3,6 +3,9 @@
 Ask a question about the LangChain, Langfuse, Qdrant, Neo4j or Ragas docs and get an answer that
 cites the pages it came from.
 
+**Try it: [atlas.alialp.workers.dev/ask](https://atlas.alialp.workers.dev/ask)** (free, no sign-up; 5
+questions a minute and 20 a day per visitor).
+
 sage is a retrieval-augmented generation (RAG) system built from scratch as a learning
 project. It does not use LangChain or LlamaIndex to do the RAG part: chunking, embedding,
 search, fusion, reranking, context assembly and the knowledge graph are all hand-written,
@@ -143,10 +146,15 @@ passages. Full tables:
 
 ### Writing the answer
 
-The written answers are scored with RAGAS on a hand-labeled set of 36 questions
+Ten models wrote answers from the same passages, for the 36 questions above and 14 the docs do not
+answer. An independent model checked which facts each answer states
+([`evals/runs/generators.md`](evals/runs/generators.md)). sage serves the one that states
+the most, the free INTELLECT-4 (93% of the facts, no wrong refusals); DeepSeek V4.1 Flash (92%) steps in when it is busy.
+
+Earlier setups were scored with RAGAS on a hand-labeled set of 36 questions
 ([`evals/ragset_v1.jsonl`](evals/ragset_v1.jsonl)): 22 the docs can answer and 14 they
-cannot. The unanswerable ones are scored by whether sage declined to answer. **The answers
-written from `focused` are not scored yet**; these are the earlier setups:
+cannot. The unanswerable ones are scored by whether sage declined to answer. **The
+current setup has no RAGAS scores yet**:
 
 | Variant        | Faithfulness | Answer relevancy | Context precision | Context recall | Right page in top 5 |
 | -------------- | -----------: | ---------------: | ----------------: | -------------: | ------------------: |
@@ -256,6 +264,7 @@ The defaults are the ones in code; `.env.example` overrides some of them.
 | ---------------------- | ---------------- | ------------------------------------------------- |
 | `OPENROUTER_API_KEY_1` | (required)       | More keys (`_2`, `_3`, ...) rotate on rate limits |
 | `SAGE_GENERATOR`       | `omniroute`      | `openrouter`, or a local OmniRoute gateway        |
+| `SAGE_GENERATION_MODEL` | (the generator's) | Model that writes the answer, comma-separated backups |
 | `SAGE_STRATEGY`        | `vector`         | `vector`, `focused`, `graph-local`, `graph-entity`, `text2cypher`, `agent` |
 | `SAGE_FOCUS_MODEL`     | (the generator's) | Models that plan and pick for `focused`, comma-separated backups |
 | `SAGE_SPARSE_RETRIEVER`| `none`           | `bm25` turns on hybrid search                     |
@@ -298,6 +307,7 @@ src/sage/
   evals/            retrieval scores, RAGAS harness, abstention check, scorecards
 evals/              question sets, eval runs, snapshot manifests
 docs/context/       short design notes: architecture, decisions, gotchas, graph
+deploy/             systemd services and the install script for a server
 docs/wiki/          longer explainers and every decision with its trade-offs
 tests/              pytest suite, runs offline
 ```
@@ -311,8 +321,16 @@ tests/              pytest suite, runs offline
 - [`docs/context/gotchas.md`](docs/context/gotchas.md): things that broke and why.
 - [`docs/context/STATUS.md`](docs/context/STATUS.md): what is done and what is next.
 
-A separate Next.js front end, Atlas, talks to the API through `POST /ask`; it lives in
-its own repository.
+## The live demo
+
+```text
+browser ──> Atlas (Next.js on Cloudflare Workers) ──> private Cloudflare Tunnel ──> sage (own server)
+```
+
+[Atlas](https://atlas.alialp.workers.dev/ask) is a separate front end in its own repository. It
+limits questions per visitor and calls `POST /ask`; sage listens only on its own machine and has no
+public address. `sh deploy/deploy.sh <ssh host>` installs or updates sage as a systemd service.
+Design and alternatives: [`docs/context/hosting.md`](docs/context/hosting.md).
 
 ## Tech stack
 

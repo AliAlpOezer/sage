@@ -248,7 +248,10 @@ learning trail.
 - PR #5 (`langfuse-tracing`) stays open. It is based on `graph-entity` and has to be rebased on
   the new master.
 - The live app was checked with two questions against Qdrant Cloud: cited answers in 10 to 14 s.
-- Next: Cloudflare. Waiting on Alp for `wrangler login` and the paid plan (`hosting.md`).
+- Answers are now written by INTELLECT-4 (free) with DeepSeek V4.1 Flash as paid backup
+  (`decisions.md`). The Windows `.env` needs the same `SAGE_GENERATION_MODEL` line.
+- **Live since 2026-12-27**: Atlas on Cloudflare (https://atlas.alialp.workers.dev), sage on the
+  Ubuntu box behind a private tunnel, with limits per visitor and day (`hosting.md`).
 
 ## Alp's goals, 2026-11-29 (in this order)
 
