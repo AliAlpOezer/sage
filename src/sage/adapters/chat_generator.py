@@ -25,19 +25,48 @@ from sage import openrouter
 from sage.config import OMNIROUTE_API_KEY, Settings
 from sage.factory import register_generator
 from sage.models import ScoredChunk
+from sage.ports import EmptyCompletion
+from sage.snapshot import read_manifest
+from sage.sources import SOURCES
 
 _TIMEOUT = 300
 
-_SYSTEM = """\
-You answer questions about the LangChain documentation.
+# Bump when the answer prompt changes: answers under another prompt are not
+# comparable, so the eval harness keys its answer cache on this too.
+ANSWER_PROMPT_VERSION = "answer-v2"
+
+_SYSTEM = """You are Sage. You answer questions about the {scope} documentation.
 
 Rules:
 - Answer ONLY from the numbered documentation excerpts provided. Do not use
   outside knowledge, even if you are confident.
 - Cite excerpts inline as [1], [2], ... after each claim they support.
-- If the excerpts do not contain the answer, say exactly that and name what
-  seems to be missing. Do not guess.
+- If the excerpts do not contain the answer, reply in one or two sentences: you
+  answer from the {scope} documentation, and it does not cover this. Do not
+  describe, summarize or quote the excerpts, and do not guess.
+- If the message is not a question about this documentation (a greeting, an
+  opinion, a question about you or about what to ask), reply briefly and kindly
+  without citations: say what you can help with and suggest two or three example
+  questions about {scope}.
 - Be concise; code examples from the excerpts may be quoted verbatim."""
+
+
+def corpus_scope(settings: Settings) -> str:
+    """The products the corpus documents, e.g. "LangChain, Qdrant and Ragas".
+
+    A frozen snapshot names its own sources; otherwise the configured ones do.
+    """
+    names = (
+        dict.fromkeys(p.source for p in read_manifest(settings.snapshot).pages)
+        if settings.snapshot
+        else settings.sources
+    )
+    titles = [SOURCES[n].title or n for n in names if n in SOURCES] or list(names)
+    return titles[0] if len(titles) == 1 else f"{', '.join(titles[:-1])} and {titles[-1]}"
+
+
+def system_prompt(settings: Settings) -> str:
+    return _SYSTEM.format(scope=corpus_scope(settings))
 
 
 def _render_excerpts(context: Sequence[ScoredChunk]) -> str:
@@ -49,12 +78,20 @@ def _render_excerpts(context: Sequence[ScoredChunk]) -> str:
     return "\n\n---\n\n".join(parts)
 
 
+def _temperature(settings: Settings) -> dict:
+    if settings.generation_temperature is None:
+        return {}
+    return {"temperature": settings.generation_temperature}
+
+
 class _ChatGenerator:
     """Shared POST /chat/completions loop. Subclasses supply url/model/auth."""
 
     url: str
     model: str
     max_tokens: int
+    system: str
+    options: dict  # further request fields, such as a temperature
 
     def _client(self) -> httpx.Client:
         raise NotImplementedError
@@ -64,7 +101,7 @@ class _ChatGenerator:
 
     def generate(self, question: str, context: Sequence[ScoredChunk]) -> str:
         user = f"Documentation excerpts:\n\n{_render_excerpts(context)}\n\nQuestion: {question}"
-        return self.complete(_SYSTEM, user)
+        return self.complete(self.system, user)
 
     def complete(self, system: str, user: str) -> str:
         payload = {
@@ -75,6 +112,7 @@ class _ChatGenerator:
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
+            **self.options,
         }
         with self._client() as client:
             for attempt in (1, 2, 3):
@@ -101,7 +139,7 @@ class _ChatGenerator:
             # Reasoning models put their scratchpad in `reasoning_content` and only
             # then start the answer; hitting the ceiling first yields an empty
             # `content`, which reads like a refusal but is really truncation.
-            raise RuntimeError(
+            raise EmptyCompletion(
                 f"{self.model} returned an empty completion "
                 f"(finish_reason={body['choices'][0].get('finish_reason')!r}). "
                 "Raise SAGE_GENERATION_MAX_TOKENS - reasoning models spend the "
@@ -116,6 +154,8 @@ class OmniRouteGenerator(_ChatGenerator):
         self.url = f"{settings.omniroute_base_url.rstrip('/')}/chat/completions"
         self.model = settings.resolved_generation_model
         self.max_tokens = settings.generation_max_tokens
+        self.system = system_prompt(settings)
+        self.options = _temperature(settings)
 
     def _client(self) -> httpx.Client:
         return httpx.Client(
@@ -141,6 +181,13 @@ class OpenRouterGenerator(_ChatGenerator):
         self.url = f"{openrouter.OPENROUTER_BASE_URL}/chat/completions"
         self.model = settings.resolved_generation_model
         self.max_tokens = settings.generation_max_tokens
+        self.system = system_prompt(settings)
+        self.options = _temperature(settings)
+        if not settings.generation_reasoning:
+            self.options["reasoning"] = {"enabled": False}
+        if settings.generation_backups:
+            # OpenRouter moves down this list when a model is rate-limited or offline.
+            self.options["models"] = [self.model, *settings.generation_backups]
         openrouter.key_ring(settings)  # fail at construction if no keys are configured
 
     def _client(self) -> httpx.Client:

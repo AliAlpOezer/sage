@@ -19,6 +19,13 @@ class Chunk:
     source_url: str
     title: str
     position: int
+    # Heading path on the page ("Agents > Tools"); "" when unknown. Not part of the id.
+    section: str = ""
+
+    @property
+    def situated(self) -> str:
+        """The text under its page title and heading path, so it can be judged on its own."""
+        return " > ".join(filter(None, (self.title, self.section))) + "\n" + self.text
 
     @staticmethod
     def make_id(source_url: str, text: str) -> str:

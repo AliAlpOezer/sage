@@ -1,6 +1,7 @@
 # sage
 
-Ask a question about the LangChain docs and get an answer that cites the pages it came from.
+Ask a question about the LangChain, Langfuse, Qdrant, Neo4j or Ragas docs and get an answer that
+cites the pages it came from.
 
 sage is a retrieval-augmented generation (RAG) system built from scratch as a learning
 project. It does not use LangChain or LlamaIndex to do the RAG part: chunking, embedding,
@@ -9,35 +10,45 @@ so every step is visible and can be measured on its own.
 
 **Highlights**
 
-- **Hybrid search**: dense vectors in Qdrant plus BM25 keyword search, merged with a
+- **Retrieval F1 of 0.93** on 36 questions that were not used for tuning, over all six doc sites.
+  Dense search alone gets 0.50, hybrid search 0.56.
+- **Focused retrieval**: a small model plans extra searches, then keeps only the passages that
+  state the answer. It runs on free models, with a second one as backup.
+- **Hybrid search**: dense vectors plus BM25 keyword search, both in Qdrant, merged with a
   hand-written Reciprocal Rank Fusion (RRF).
-- **Reranking**: a Cohere cross-encoder re-scores the candidates; the biggest single
-  gain in the evals (context precision 0.66 to 0.90).
 - **Knowledge graph on Neo4j**: the docs' structure (pages, headings, passages, links,
   code symbols) as a graph, searched with one-hop expansion (`graph-local`) or with
   LLM-written Cypher queries (`text2cypher`, GraphRAG style); plus a second graph of
   LLM-extracted entities and relations (`graph-entity`), to test whether paying for
   extraction beats the free structure.
-- **Evaluated with RAGAS**: 36 hand-labeled questions, faithfulness, relevancy,
-  precision and recall per variant, plus a check that sage declines what the docs
-  cannot answer.
+- **Measured**: 148 questions labeled with the facts a complete answer needs score the
+  retrieval; [RAGAS](https://docs.ragas.io/) and a check that sage declines what the docs
+  cannot answer score the written answers.
 - **Six doc sites**: LangChain, Langfuse, Qdrant, Neo4j, neo4j-graphrag and RAGAS.
 - **Ports and adapters**: every stage is swappable from `.env`, served over a CLI and a
   FastAPI endpoint.
 
 ```text
-$ uv run python -m sage.ask "How do I add memory to an agent?"
+$ uv run python -m sage.ask "How do I combine dense and sparse vectors in one Qdrant query?"
 
-The approach depends on which agent framework you are using.
+Use Qdrant's hybrid query with prefetch and RRF fusion. Run separate searches for the
+sparse and dense vectors in one request, then fuse the results:
 
-LangGraph / langchain agents (create_agent):
-- Short-term memory is managed as part of the agent's state [2].
-- Long-term memory is added by creating a store and passing it to
-  create_agent via store= [1] ...
+  client.query_points(
+      collection_name="products",
+      prefetch=[
+          models.Prefetch(query=sparse_vector, using="sparse", limit=100),
+          models.Prefetch(query=dense_vector, using="dense", limit=100),
+      ],
+      query=models.FusionQuery(fusion=models.Fusion.RRF),
+      limit=10,
+  )
+
+This combines sparse precision with dense semantics natively, without an external
+reranker [2]. Sparse and dense vectors must have different names within the collection [1].
 
 Sources:
-  [1] Long-term memory - https://docs.langchain.com/oss/python/langchain/long-term-memory.md  (score 0.804)
-  [2] Memory - https://docs.langchain.com/oss/python/langgraph/add-memory.md  (score 0.719)
+  [1] Collections - https://qdrant.tech/documentation/manage-data/collections/index.md
   ...
 ```
 
@@ -51,6 +62,9 @@ INGESTION   doc sites ──> fetch pages ──> chunk ──> embed ──> ve
                                      └──> structure ──> knowledge graph (Neo4j)
 
 QUERY       question ──> retrieval strategy ──> arrange context ──> LLM ──> cited answer
+
+FOCUSED     question ──> plan searches ──> dense + BM25 for each ──> RRF ──> keep the passages
+(served)                                                                     that state the answer
 ```
 
 Every stage sits behind a small interface (a Python `Protocol`, called a *port*) in
@@ -64,10 +78,10 @@ pipeline.
 | `Chunker`           | Splits a page into passages               | `recursive`, `fixed`, `structural`, `contextual` |
 | `Embedder`          | Turns text into vectors                   | `openrouter` (`openai/text-embedding-3-small`) |
 | `VectorStore`       | Stores vectors, finds the nearest ones    | `qdrant` (embedded on disk, or Qdrant Cloud) |
-| `SparseRetriever`   | Keyword search                            | `bm25`                                    |
-| `Reranker`          | Re-scores candidates with a cross-encoder | `cohere`, `bge`                           |
+| `SparseRetriever`   | Keyword search                            | `bm25` (sparse vectors in Qdrant)         |
+| `Reranker`          | Re-scores candidates with a cross-encoder | `none`, `cohere`, `bge`                   |
 | `GraphStore`        | Reads and writes the knowledge graph      | `neo4j` (AuraDB Free)                     |
-| `RetrievalStrategy` | Turns a question into ranked passages     | `vector`, `graph-local`, `graph-entity`, `text2cypher` |
+| `RetrievalStrategy` | Turns a question into ranked passages     | `vector`, `focused`, `graph-local`, `graph-entity`, `text2cypher`, `agent` |
 | `Generator`         | Writes the answer                         | `openrouter`, `omniroute`                 |
 
 ## Retrieval strategies
@@ -75,9 +89,12 @@ pipeline.
 The interesting part of the project is comparing different ways to find the right
 passages. Each strategy stands on its own and is selected with `SAGE_STRATEGY`.
 
-- **`vector`** (default). Dense search in Qdrant. Optionally adds BM25 keyword search,
-  merges both lists with Reciprocal Rank Fusion (RRF), and reranks the result with Cohere.
-  This is what the app serves today: hybrid search plus reranking.
+- **`focused`** (what the app serves). A small free model adds searches to the question,
+  hybrid search runs for each, the results are merged with RRF, and the model keeps only the
+  passages that state the answer. So a question gets as many passages as it needs, usually two
+  or three, instead of a fixed five.
+- **`vector`** (the default in code). Dense search in Qdrant. Optionally adds BM25 keyword
+  search, merges both lists with RRF, and reranks the result with Cohere.
 - **`graph-local`**. Starts from the passages closest to the question, then walks one hop
   through the knowledge graph: neighbouring passages, the rest of the section, linked
   pages, and passages that mention the same API symbol. A passage that several good
@@ -90,6 +107,9 @@ passages. Each strategy stands on its own and is selected with `SAGE_STRATEGY`.
   anything that writes, the query runs read-only with a row cap, and one retry fixes
   errors. Built for counting and listing questions ("which pages mention X?"), not for
   explaining a concept.
+- **`agent`**. An LLM looks at what the question's own search found and adds the searches
+  still missing, using the other strategies as tools (`SAGE_AGENT_TOOLS`). The result
+  lists are merged with RRF.
 
 The knowledge graph is built from the structure of the docs, with no LLM calls: pages,
 their heading tree, passages, links between pages, and the code symbols each passage
@@ -98,10 +118,35 @@ mentions. Every design choice and its rejected alternatives are written down in
 
 ## Results
 
-Every retrieval change is scored against a hand-labeled set of 36 questions
+### Finding the right passages
+
+Each question is labeled with the facts a complete answer needs and every passage that states
+one. Recall is the share of facts found, precision the share of returned passages that state
+one. These are 36 harder questions over all six sites (lists, broad questions, questions with
+several parts), none of them used for tuning:
+
+| Setup                       |    Recall | Precision |        F1 | Passages returned |
+| --------------------------- | --------: | --------: | --------: | ----------------: |
+| dense search                |     0.729 |     0.400 |     0.499 |               5.0 |
+| hybrid search (dense, BM25) |     0.805 |     0.461 |     0.561 |               5.0 |
+| **focused** (served)        | **0.956** | **0.922** | **0.930** |               2.6 |
+
+The gain of `focused` over dense search is 0.43, with a 95% interval of 0.33 to 0.54. On 30
+other held-out questions about LangChain alone, hybrid search with Cohere reranking got 0.69
+and `graph-local` 0.48, no better than dense search with 0.54. That is why the app uses neither
+a reranker nor the graph.
+
+An LLM labeled these questions; on the first set, a blind second pass agreed on 97% of 180
+passages. Full tables:
+[unseen questions](evals/runs/retrieval_new.md), [the other sites](evals/runs/retrieval_sites.md),
+[held-out LangChain questions](evals/runs/retrieval_test.md).
+
+### Writing the answer
+
+The written answers are scored with RAGAS on a hand-labeled set of 36 questions
 ([`evals/ragset_v1.jsonl`](evals/ragset_v1.jsonl)): 22 the docs can answer and 14 they
-cannot. Answers are scored with [RAGAS](https://docs.ragas.io/); the unanswerable ones
-are scored by whether sage declined to answer.
+cannot. The unanswerable ones are scored by whether sage declined to answer. **The answers
+written from `focused` are not scored yet**; these are the earlier setups:
 
 | Variant        | Faithfulness | Answer relevancy | Context precision | Context recall | Right page in top 5 |
 | -------------- | -----------: | ---------------: | ----------------: | -------------: | ------------------: |
@@ -114,9 +159,9 @@ All four declined all 14 unanswerable questions. Reranking gives the clearest ga
 (context precision +0.24). With only 22 answerable questions, differences under about
 0.05 are noise. Full table: [`evals/runs/compare.md`](evals/runs/compare.md).
 
-These scores come from a July 2026 crawl. The evals have since moved to a frozen
-snapshot of the docs so that every strategy, including the graph ones, is scored on the
-exact same pages; the re-run is pending.
+These scores come from a July 2026 crawl and an older answer prompt. The evals have since moved
+to a frozen snapshot of the docs, so that every strategy is scored on the exact same pages; the
+re-run is pending.
 
 ## Getting started
 
@@ -128,9 +173,13 @@ generator is a free model).
 git clone https://github.com/AliAlpOezer/sage.git
 cd sage
 uv sync
-cp .env.example .env          # then set OPENROUTER_API_KEY_1 and SAGE_GENERATOR=openrouter
+cp .env.example .env          # then set OPENROUTER_API_KEY_1
 uv run python -m pytest
 ```
+
+`.env.example` is set up the way the app is served: the `focused` strategy on free models. A
+question makes about three free model calls, and OpenRouter allows 1,000 a day once an account
+has bought $10 of credit.
 
 ### 1. Build the index
 
@@ -150,7 +199,7 @@ By default only the LangChain docs are indexed. `SAGE_SOURCES` adds more sites:
 
 ```sh
 uv run python -m sage.ask "How do I use create_agent?"
-uv run python -m sage.ask -k 8 "..."     # use 8 passages instead of 5
+uv run python -m sage.ask -k 4 "..."     # give the LLM at most 4 passages
 ```
 
 `[n]` in the answer refers to the numbered source list printed under it.
@@ -161,7 +210,7 @@ uv run python -m sage.ask -k 8 "..."     # use 8 passages instead of 5
 uv run python -m uvicorn sage.api:app --port 8000
 ```
 
-- `POST /ask` with `{"question": "...", "k": 5}` returns `{answer, sources}`
+- `POST /ask` with `{"question": "...", "k": 5}` returns `{answer, strategy, sources}`
 - `GET /health`
 
 On Windows use `python -m uvicorn` as shown; `uv run uvicorn ...` fails on some setups.
@@ -201,30 +250,34 @@ different snapshot or embedding model.
 All settings live in `.env`. [`.env.example`](.env.example) lists every one with its
 default and a short explanation. The ones you are most likely to change:
 
+The defaults are the ones in code; `.env.example` overrides some of them.
+
 | Variable               | Default          | Meaning                                           |
 | ---------------------- | ---------------- | ------------------------------------------------- |
 | `OPENROUTER_API_KEY_1` | (required)       | More keys (`_2`, `_3`, ...) rotate on rate limits |
 | `SAGE_GENERATOR`       | `omniroute`      | `openrouter`, or a local OmniRoute gateway        |
-| `SAGE_STRATEGY`        | `vector`         | `vector`, `graph-local`, `graph-entity`, `text2cypher` |
+| `SAGE_STRATEGY`        | `vector`         | `vector`, `focused`, `graph-local`, `graph-entity`, `text2cypher`, `agent` |
+| `SAGE_FOCUS_MODEL`     | (the generator's) | Models that plan and pick for `focused`, comma-separated backups |
 | `SAGE_SPARSE_RETRIEVER`| `none`           | `bm25` turns on hybrid search                     |
 | `SAGE_RERANKER`        | `none`           | `cohere` (needs `COHERE_API_KEY`)                 |
 | `SAGE_SOURCES`         | `langchain`      | Comma-separated doc sites to index                |
 | `SAGE_QDRANT_URL`      | (empty)          | Use Qdrant Cloud instead of the local store       |
-| `SAGE_TOP_K`           | `5`              | Passages given to the LLM                         |
+| `SAGE_TOP_K`           | `5`              | Passages given to the LLM; a ceiling for `focused` |
 
 ## Running the evals
 
-The eval harness runs a named variant end to end: generate an answer for each of the
-36 questions, score them, write a scorecard. It resumes where it stopped, which matters
-on free-tier rate limits.
+The eval harness runs a named variant, either the retrieval alone or end to end: generate an
+answer for each of the 36 RAGAS questions, score them, write a scorecard. It resumes where it
+stopped, which matters on free-tier rate limits.
 
 ```sh
 uv sync --group eval
+uv run python -m sage.evals.harness retrieval baseline focused-open
 uv run python -m sage.evals.harness run rerank-cohere
 uv run python -m sage.evals.harness compare      # rebuilds evals/runs/compare.md
 ```
 
-How the question set was built and labeled: [`evals/README.md`](evals/README.md).
+How the question sets were built and labeled: [`evals/README.md`](evals/README.md).
 
 ## Project layout
 
@@ -242,8 +295,8 @@ src/sage/
   ask.py, api.py    CLI and HTTP front ends
   snapshot.py       frozen page snapshots     (python -m sage.snapshot)
   graph/            graph schema, markdown parser, graph builder
-  evals/            RAGAS harness, abstention check, scorecards
-evals/              question set, eval runs, snapshot manifests
+  evals/            retrieval scores, RAGAS harness, abstention check, scorecards
+evals/              question sets, eval runs, snapshot manifests
 docs/context/       short design notes: architecture, decisions, gotchas, graph
 docs/wiki/          longer explainers and every decision with its trade-offs
 tests/              pytest suite, runs offline
@@ -253,6 +306,7 @@ tests/              pytest suite, runs offline
 
 - [`docs/context/architecture.md`](docs/context/architecture.md): where everything lives and how a query flows.
 - [`docs/context/decisions.md`](docs/context/decisions.md): why each library, model and backend was chosen.
+- [`docs/context/retrieval-evidence.md`](docs/context/retrieval-evidence.md): which retrieval changes paid off, with the numbers.
 - [`docs/context/graph.md`](docs/context/graph.md): the knowledge graph design, decision by decision.
 - [`docs/context/gotchas.md`](docs/context/gotchas.md): things that broke and why.
 - [`docs/context/STATUS.md`](docs/context/STATUS.md): what is done and what is next.
@@ -262,5 +316,5 @@ its own repository.
 
 ## Tech stack
 
-Python 3.12, uv, FastAPI, Qdrant, Neo4j, OpenRouter, Cohere Rerank, rank-bm25, RAGAS,
+Python 3.12, uv, FastAPI, Qdrant, Neo4j, OpenRouter, Cohere Rerank, RAGAS,
 pytest, ruff.

@@ -16,11 +16,13 @@ Query-time knobs (top_k, assembly order) reuse the baseline collection — cheap
     uv run python -m sage.evals.harness run assembly-naive        # generate + score
     uv run python -m sage.evals.harness run baseline --phase score
     uv run python -m sage.evals.harness compare                   # -> runs/compare.md
+    uv run python -m sage.evals.harness retrieval baseline hybrid-rerank  # no LLM calls
 """
 
 import argparse
 import hashlib
 import json
+import logging
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -30,21 +32,23 @@ import pandas as pd
 from ragas import EvaluationDataset, SingleTurnSample, evaluate
 
 from sage import ingest as ingest_mod
+from sage.adapters.chat_generator import ANSWER_PROMPT_VERSION
 from sage.config import Settings
 from sage.evals.abstention import judge_abstention
-from sage.evals.dataset import load_triples
+from sage.evals.dataset import EVAL_SNAPSHOT, load_triples
+from sage.evals.facts import FactLabel, fact_scores, load_labels, unjudged
 from sage.evals.judge import build_judge, default_metrics, default_run_config
+from sage.evals.retrieval import page_scores, report
 from sage.evals.scorecard import METRIC_COLS, METRIC_STAGE, RAGSET
+from sage.factory import make_strategy
 from sage.graph.extract import PROMPT_VERSION
 from sage.service import answer as pipeline_answer
 
 RUNS_DIR = Path("evals/runs")
+FACTS = Path("evals/facts_v2.jsonl")
+FACTS_SITES = Path("evals/facts_sites.jsonl")
+FACTS_NEW = Path("evals/facts_new.jsonl")
 INDEX = RUNS_DIR / "index.jsonl"  # append-only longitudinal history
-
-# The frozen page snapshot every arm is built from (`sage.snapshot`, graph.md G9).
-# Each store built from it is named after it, so a collection ingested from an
-# earlier crawl can never be scored as if it were this corpus.
-EVAL_SNAPSHOT = "langchain-2026-11-16"
 
 # name -> (Settings overrides, one-line description). "baseline" is the reference.
 # assembly-naive is the Day-33 Lost-in-the-Middle control arm. chunk-* re-index,
@@ -59,7 +63,7 @@ VARIANTS: dict[str, tuple[dict, str]] = {
         "Day-37 precision stage, local BGE -- BLOCKED on this machine, see gotchas.md",
     ),
     "rerank-cohere": (
-        {"reranker": "cohere", "retrieve_k": 30},
+        {"reranker": "cohere", "cohere_rerank_model": "rerank-v3.5", "retrieve_k": 30},
         "Day-37 precision stage: retrieve 30 -> Cohere Rerank v2 -> keep top_k",
     ),
     "chunk-fixed": (
@@ -71,8 +75,49 @@ VARIANTS: dict[str, tuple[dict, str]] = {
         "Day-36: dense + BM25 -> RRF fusion (targets context_recall)",
     ),
     "hybrid-rerank": (
+        {
+            "sparse_retriever": "bm25",
+            "reranker": "cohere",
+            "cohere_rerank_model": "rerank-v3.5",
+            "retrieve_k": 30,
+        },
+        "what the app served until 2026-12-25: dense + BM25 -> RRF -> Cohere v3.5 -> keep top_k",
+    ),
+    "hybrid-rerank-v5": (
         {"sparse_retriever": "bm25", "reranker": "cohere", "retrieve_k": 30},
-        "what the app serves: dense + BM25 -> RRF -> Cohere Rerank -> keep top_k",
+        "the same with Cohere's v5 reranker",
+    ),
+    "focused": (
+        {
+            "strategy": "focused",
+            "sparse_retriever": "bm25",
+            "reranker": "cohere",
+            "retrieve_k": 30,
+            "focus_model": "deepseek/deepseek-v4.1-flash-1214",
+            "top_k": 8,
+        },
+        "planned searches -> Cohere v5 -> a small model keeps the passages that state the answer",
+    ),
+    "focused-free": (
+        {
+            "strategy": "focused",
+            "sparse_retriever": "bm25",
+            "reranker": "cohere",
+            "retrieve_k": 30,
+            "focus_model": "particle-ai/particle-1:free,nvidia/nemotron-3.5-super-vl:free",
+            "top_k": 8,
+        },
+        "focused with free models, still reranked by Cohere's trial key",
+    ),
+    "focused-open": (
+        {
+            "strategy": "focused",
+            "sparse_retriever": "bm25",
+            "retrieve_k": 30,
+            "focus_model": "particle-ai/particle-1:free,nvidia/nemotron-3.5-super-vl:free",
+            "top_k": 8,
+        },
+        "what the app serves: free models only and no reranker, so no monthly limit",
     ),
     "structural": (
         {"chunker": "structural", "collection": f"{EVAL_SNAPSHOT}-structural"},
@@ -81,6 +126,28 @@ VARIANTS: dict[str, tuple[dict, str]] = {
     "contextual": (
         {"chunker": "contextual", "collection": f"{EVAL_SNAPSHOT}-contextual"},
         "Day-38: LLM page blurb + breadcrumb prefix before embedding (needs ingest)",
+    ),
+    "agent": (
+        {
+            "strategy": "agent",
+            "sparse_retriever": "bm25",
+            "reranker": "cohere",
+            "cohere_rerank_model": "rerank-v3.5",
+            "retrieve_k": 30,
+            "agent_tools": ("vector",),
+        },
+        "an LLM adds the searches one query misses; every search is hybrid-rerank",
+    ),
+    "agent-graph": (
+        {
+            "strategy": "agent",
+            "sparse_retriever": "bm25",
+            "reranker": "cohere",
+            "cohere_rerank_model": "rerank-v3.5",
+            "retrieve_k": 30,
+            "agent_tools": ("vector", "graph-local", "text2cypher"),
+        },
+        "the agent with the structural graph as two more tools",
     ),
     "graph-local": (
         {"strategy": "graph-local"},
@@ -109,21 +176,40 @@ EVAL_CORPUS = {
     "sources": ("langchain",),
     "snapshot": EVAL_SNAPSHOT,
     "collection": EVAL_SNAPSHOT,
-    "qdrant_url": "",
     "sparse_retriever": "none",
     "reranker": "none",
+    "top_k": 5,
 }
 
 
-def variant_settings(name: str) -> Settings:
+# The six documentation sites the app serves, searched together, for the "sites" questions.
+SERVED_CORPUS = {
+    **EVAL_CORPUS,
+    "sources": ("langchain", "langfuse", "qdrant", "neo4j", "neo4j-graphrag", "ragas"),
+    "snapshot": "",
+    "collection": "tech-docs-hybrid",
+}
+
+
+def variant_settings(name: str, corpus: dict = EVAL_CORPUS) -> Settings:
     if name not in VARIANTS:
         raise SystemExit(f"unknown variant {name!r}; try: {', '.join(VARIANTS)}")
     overrides, _ = VARIANTS[name]
-    return replace(Settings.from_env(), **{**EVAL_CORPUS, **overrides})
+    return replace(Settings.from_env(), **{**corpus, **overrides})
 
 
 def _strategy_config(settings: Settings) -> str:
     """The knobs that set what a strategy retrieves, for the run header."""
+    if settings.strategy == "agent":
+        return (
+            f"agent_tools={','.join(settings.agent_tools)} rounds={settings.agent_rounds} "
+            f"searches={settings.agent_searches}"
+        )
+    if settings.strategy == "focused":
+        return (
+            f"focus_model=`{settings.resolved_focus_model}` queries={settings.focus_queries} "
+            f"rerank=`{settings.cohere_rerank_model}`"
+        )
     if settings.strategy == "graph-local":
         return f"graph_seed_k={settings.graph_seed_k}"
     if settings.strategy == "graph-entity":
@@ -149,7 +235,8 @@ def _run_dir(name: str) -> Path:
 def phase_generate(name: str, settings: Settings) -> None:
     triples = load_triples(RAGSET)
     answers_path = _run_dir(name) / "answers.jsonl"
-    model = settings.resolved_generation_model
+    # The generator is the model plus its answer prompt: either change makes new answers.
+    model = f"{settings.resolved_generation_model} ({ANSWER_PROMPT_VERSION})"
     cached = _read_jsonl(answers_path)
     # Answers from another generator or another corpus are not comparable across
     # variants: drop them (git keeps the old file) so every arm shares both.
@@ -535,6 +622,78 @@ def cmd_compare() -> None:
     print(text)
 
 
+# --- retrieval: precision / recall / F1 against labeled facts and pages, no judge --------
+def _retrieved(
+    name: str, labels: Sequence[FactLabel], resume: bool, corpus: dict
+) -> dict[str, dict]:
+    """Question id -> the chunk ids and source URLs the variant returns, saved as they come in."""
+    settings = variant_settings(name, corpus)
+    if settings.strategy == "text2cypher":
+        raise SystemExit("text2cypher returns query rows, not passages: it has no passage scores")
+    path = _run_dir(name) / "retrieval.jsonl"
+    asked = {label.id for label in labels}
+    # Rows from before the fact labels hold no chunk ids and cannot be scored against them.
+    rows = {
+        row["id"]: row
+        for row in _read_jsonl(path)
+        if "chunks" in row and (resume or row["id"] not in asked)
+    }
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows.values()), encoding="utf-8")
+    todo = [label for label in labels if label.id not in rows]
+    strategy = make_strategy(settings) if todo else None
+    with path.open("a", encoding="utf-8") as f:
+        for label in todo:
+            hits = strategy.retrieve(label.question, settings.top_k)
+            row = {
+                "id": label.id,
+                "chunks": [hit.chunk.id for hit in hits],
+                "urls": [hit.chunk.source_url for hit in hits],
+            }
+            rows[label.id] = row
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+    print(f"[{name}] retrieved for {len(todo)} questions, {len(labels) - len(todo)} from an earlier run")
+    return rows
+
+
+def cmd_retrieval(names: Sequence[str], split: str = "dev", resume: bool = False) -> None:
+    """Score what each variant retrieves; the first one named is the reference.
+
+    Tune on "dev" only. "test" is the held-out half: score a finished variant on it, once.
+    "sites" asks about the other products, "new" harder questions about all of them; both
+    search all six sites at once, as the app does.
+    """
+    logging.basicConfig(level=logging.WARNING, format="%(message)s")
+    logging.getLogger("sage").setLevel(logging.INFO)
+    source = {"sites": FACTS_SITES, "new": FACTS_NEW}.get(split, FACTS)
+    corpus = EVAL_CORPUS if source == FACTS else SERVED_CORPUS
+    labels = [label for label in load_labels(source) if label.split == split]
+    rows = {name: _retrieved(name, labels, resume, corpus) for name in names}
+    facts = {
+        name: {label.id: fact_scores(by_id[label.id]["chunks"], label) for label in labels}
+        for name, by_id in rows.items()
+    }
+    text = report(facts, {label.id: label.category for label in labels}, f"Retrieval, {split}: facts")
+    text += "\n| variant | passages per question | of them never judged (count as misses) |\n|---|---|---|\n"
+    for name, by_id in rows.items():
+        returned = sum(len(by_id[label.id]["chunks"]) for label in labels)
+        missed = sum(len(unjudged(by_id[label.id]["chunks"], label)) for label in labels)
+        text += f"| {name} | {returned / len(labels):.1f} | {missed} |\n"
+
+    # The July labels name one page per fact, often one of several right ones. Kept so the
+    # scores from before 2026-12-25 stay comparable; every question that has them is in dev.
+    paged = [t for t in load_triples(RAGSET) if t.source_urls and t.id in {label.id for label in labels}]
+    if paged:
+        pages = {
+            name: {t.id: page_scores(by_id[t.id]["urls"], t.source_urls) for t in paged}
+            for name, by_id in rows.items()
+        }
+        text += "\n" + report(pages, {t.id: "v1" for t in paged}, "Same runs, old page labels")
+    text += f"\nCollection `{corpus['collection']}`, {datetime.now().astimezone().date().isoformat()}.\n"
+    (RUNS_DIR / f"retrieval_{split}.md").write_text(text, encoding="utf-8")
+    print(text)
+
+
 def cmd_ingest(name: str) -> None:
     import asyncio
 
@@ -566,6 +725,10 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     sub.add_parser("compare")
+    p_ret = sub.add_parser("retrieval")
+    p_ret.add_argument("variants", nargs="+", choices=list(VARIANTS))
+    p_ret.add_argument("--split", choices=["dev", "test", "sites", "new"], default="dev", help="test: held out")
+    p_ret.add_argument("--resume", action="store_true", help="keep what an earlier run retrieved")
     p_ing = sub.add_parser("ingest")
     p_ing.add_argument("variant")
     p_run = sub.add_parser("run")
@@ -577,6 +740,8 @@ def main() -> None:
         cmd_list()
     elif args.cmd == "compare":
         cmd_compare()
+    elif args.cmd == "retrieval":
+        cmd_retrieval(args.variants, args.split, args.resume)
     elif args.cmd == "ingest":
         cmd_ingest(args.variant)
     elif args.cmd == "run":

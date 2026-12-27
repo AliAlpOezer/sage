@@ -19,6 +19,7 @@ import numpy as np
 from sage.config import Settings
 from sage.factory import register_reranker
 from sage.models import ScoredChunk
+from sage.ports import ModelQuotaExhausted
 
 
 @register_reranker("none")
@@ -85,6 +86,11 @@ class BgeReranker:
 
 _COHERE_URL = "https://api.cohere.com/v2/rerank"
 
+_RETRYABLE = (429, 500, 502, 503)
+# Seconds between attempts. A trial key allows 10 calls a minute, so the waits together
+# outlast a minute instead of failing a run that only has to slow down.
+_RETRY_WAITS = (2, 4, 8, 16, 32)
+
 
 @register_reranker("cohere")
 class CohereReranker:
@@ -101,17 +107,18 @@ class CohereReranker:
         if not self.api_key:
             raise ValueError("COHERE_API_KEY is not set (required for reranker=cohere)")
 
-        documents = [c.chunk.text for c in chunks]
+        documents = [c.chunk.situated for c in chunks]
         payload = {"model": self.model, "query": question, "documents": documents}
         headers = {"Authorization": f"Bearer {self.api_key}"}
         with httpx.Client(timeout=60, headers=headers) as client:
-            for attempt in (1, 2, 3):
+            for wait in (*_RETRY_WAITS, None):
                 response = client.post(_COHERE_URL, json=payload)
-                if response.status_code in (429, 500, 502, 503) and attempt < 3:
-                    time.sleep(2**attempt)
-                    continue
-                response.raise_for_status()
-                break
+                if response.status_code == 429 and "/ month" in response.text:
+                    raise ModelQuotaExhausted("Cohere: the trial key's calls for this month are used up")
+                if response.status_code not in _RETRYABLE or wait is None:
+                    break
+                time.sleep(wait)
+            response.raise_for_status()
 
         results = response.json()["results"]  # sorted by relevance_score, descending
         return [

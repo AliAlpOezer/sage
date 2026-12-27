@@ -1,13 +1,13 @@
 # Status - sage
 
-Last updated: 2026-11-29
+Last updated: 2026-12-27
 
 ## Current focus
 
 Turning sage into a showcase (decided 2026-11-09): hybrid retrieval (BM25 sparse + HNSW
-dense in Qdrant) plus GraphRAG on Neo4j, fused with the hand-written RRF. **Cloudflare
-hosting is deferred**: develop locally, free services only. First unblock evals, since
-every retrieval change has to be scored to count.
+dense in Qdrant) plus GraphRAG on Neo4j, fused with the hand-written RRF. **Since 2026-12-27
+Alp wants it hosted on Cloudflare**, Atlas in front and sage behind it (`hosting.md`). Every
+retrieval change has to be scored to count.
 
 Alp, 2026-11-10: tired of the project stalling on the baseline score since August. Evals
 run in the background and must not block feature work. Same day he decided the corpus
@@ -179,6 +179,77 @@ learning trail.
   then `uv run python -m sage.graph.build extracted`, then add `'graph-entity'` to the
   eval loop.
 
+## State 2026-12-25 (branch `cloud-hybrid` from `served-prompt`, pushed)
+
+- Two laptops: sage is not part of the 10-minute `agent-sync` (dotfiles and agent-memory
+  only). It travels by pushing a branch to the public GitHub repo; `.env` and `data/` are
+  per machine.
+- Alp: **everything runs on Qdrant Cloud and Neo4j AuraDB**, nothing that costs memory or
+  storage on the Mac (rejects local Neo4j/Qdrant servers and local models, although this
+  M1 Max with 64 GB could hold them). He approved the order in `retrieval-evidence.md`.
+- **Qdrant Cloud is live**: `tech-docs-hybrid` (24,218 points, served) and
+  `langchain-2026-11-16` (4,797, evals) both hold keyword vectors; `tech-docs` is the old
+  dense-only collection. The app and the evals read only from the cloud. A suspended free
+  cluster shows up as "connection reset by peer", not as an HTTP error.
+- **AuraDB is live and connected from the Mac** (29bd9238; structural build of 2026-11-16
+  intact, plus the 11-chunk extraction). `graph-local` and `agent-graph` are scored:
+  `retrieval-evidence.md`. The Windows `dev/sage/.env` has no `NEO4J_*` lines (checked
+  2026-12-25); the values come from the credentials `.txt` Aura gave when the instance was
+  created. A bare `GraphDatabase.driver(NEO4J_URI)` fails on macOS too ("Unable to retrieve
+  routing information" hides a certificate error): use `neo4j_store.connect`.
+- `data/qdrant` was deleted from the Mac on 2026-12-25 with Alp's yes; the cloud is the only
+  copy, and the snapshots rebuild it.
+- Answer model: asked "What does create_agent return?" twice with the same excerpts, the
+  free nemotron model declined once and answered correctly once. Retrieval is fixed for
+  this question; the generator is the next weak spot.
+- Built and tested (212 tests, ruff clean): BM25 as sparse vectors in Qdrant, title and
+  heading path for the reranker, `copy_collection`, `harness retrieval` (P/R/F1 with
+  intervals, no judge), the `agent` strategy (G30), versioned labeling tools. On Qdrant Cloud,
+  `baseline`, `hybrid`, `graph-local`, `agent-graph` and the served app have run; the
+  `rerank-cohere`, `hybrid-rerank` and `agent` rows come from an earlier local store.
+- `.env` now sets hybrid + rerank and `SAGE_COLLECTION=tech-docs-hybrid`; before, this Mac
+  served plain dense search.
+- **Alp's target, 2026-12-25: retrieval F1 of at least 0.9 at the lowest cost.** The new
+  `focused` strategy gets 0.938 on the tuning half and 0.898 [0.828, 0.958] on 30 held-out
+  questions; the setup served before gets 0.767 and 0.686. Details: `retrieval-evidence.md`.
+- **Claude labels the eval questions** (Alp, 2026-12-25; replaces "labeling is never
+  delegated"). `evals/facts_v2.jsonl`: 64 questions, facts and passages, blind-checked. The
+  held-out half is spent: tuning further needs new held-out questions.
+- **Served since 2026-12-25: `focused` on free models, without Cohere.** F1 0.930 [0.871, 0.978]
+  on 36 unseen questions over all six sites, so the 0.9 target is met. No monthly limit is left;
+  the daily one is OpenRouter's 1,000 free calls, about 330 questions. Only the query embedding
+  costs credit, a tiny fraction of a cent.
+- The Mac's `.env`: `SAGE_STRATEGY=focused`, `SAGE_RERANKER=none`, `SAGE_TOP_K=8`,
+  `SAGE_FOCUS_MODEL=particle-ai/particle-1:free,nvidia/nemotron-3.5-super-vl:free`. The Windows
+  `.env` needs the same lines.
+- All 148 labeled questions have now been scored. A later change needs new ones for a clean check.
+- **Only the embeddings cover all six sites.** The Neo4j graph holds the 192 LangChain pages,
+  and entity extraction has run on 11 passages in total (checked in the databases 2026-12-25).
+  The other five sites have no snapshot in `data/snapshots` to build a graph from.
+- **The graph does not raise F1**: it holds none of the 34 facts (of 255) the served search
+  misses, and 26 of those were found but not picked (`retrieval-evidence.md`). Its use is
+  questions about the documentation itself (counts, links, "which pages"), through
+  `text2cypher`, not scored yet. More F1 has to come from the picking step.
+- **Alp, 2026-12-25: no graph work, no questions about the documentation itself.** The goal is
+  finding the information in the pages. The Neo4j instance stays as it is, unused by the app.
+  The picking step is done; what is left to measure is the written answers.
+- Not measured yet: faithfulness and answer relevancy of the answers written from it.
+- Extraction still 11 of 4,797 chunks (about 1,200 calls, estimated $2 on a small paid
+  model). Not needed for the 0.9 target: the text pipeline
+  already finds 99.7% of the facts on the tuning half.
+- RAGAS scores (faithfulness, relevancy) were not re-run: every arm needs about 290 LLM
+  calls under answer-v2. `compare.md` still shows July-corpus rows.
+
+## State 2026-12-27
+
+- `cloud-hybrid` (which contains `served-prompt`) goes to master with the README rewritten
+  around the served `focused` strategy. `.env.example` now sets up that same stack; before, it
+  switched on Cohere reranking and failed without a Cohere key.
+- PR #5 (`langfuse-tracing`) stays open. It is based on `graph-entity` and has to be rebased on
+  the new master.
+- The live app was checked with two questions against Qdrant Cloud: cited answers in 10 to 14 s.
+- Next: Cloudflare. Waiting on Alp for `wrangler login` and the paid plan (`hosting.md`).
+
 ## Alp's goals, 2026-11-29 (in this order)
 
 1. Eval loop: started 2026-11-29 by Claude in a separate minimized pwsh window (survives
@@ -191,10 +262,39 @@ learning trail.
    to `langchain-2026-11-16`); whether LLM extraction covers all ~24k chunks (about 6,000
    free calls, a week of quota) or structural only for the new sites; AuraDB Free
    limits (200k nodes, 400k relationships; today ~15k nodes).
+   Alp, 2026-11-29 (later): if the multi-source graph is built, it is ONE structural
+   graph at a time, rebuilt to swap between the eval snapshot and the showcase snapshot
+   (strategies already refuse a mismatched Build node). Rejected: a second label-isolated
+   graph (big refactor), one shared graph with eval filters (text2cypher cannot be
+   filtered, hub-symbol weights shift). Extraction scope for new sites: undecided.
+   Then deprioritized: the showcase may be LangChain-only for now; no big LLM-call jobs
+   without telling Alp the call count first.
 3. Showcase setup of sage + atlas (`../atlas`, Next.js UI over `POST /ask`): served
    strategy choice, run instructions, demo flow.
 4. Atlas frontend: a slowly revolving 3D sphere behind/around the question box so the
    page does not look empty. Atlas is its own repo: read its AGENTS.md first.
+
+- 2026-11-29: Qdrant Cloud cluster unreachable (no HTTP reply; likely suspended after a
+  week idle), so the served vector strategies fail; graph-local (AuraDB) serves fine.
+  Alp resumed it the same day (24,218 points, green); vector serving verified via atlas.
+  Atlas `.env.local` now holds `OPENROUTER_API_KEY` (= sage key 2; key 1 is out of free
+  daily requests) and `SAGE_API_URL`; atlas chat verified with a calculator tool call.
+
+- 2026-11-29: answer prompt fixed for off-topic/meta questions (Alp: "what is the sun"
+  got an essay about emojis in the excerpts). Uncommitted, in worktree `../sage-served`
+  (branch `served-prompt`), kept out of this tree so the running eval loop's remaining
+  arms keep one prompt. Prompt `answer-v2`: names the corpus scope (snapshot's sources,
+  else `SAGE_SOURCES`, via new `DocSource.title`), one-line decline, brief redirect with
+  example questions for chit-chat; the harness answer cache now keys on
+  `<model> (answer-v2)`, so merging it makes every arm regenerate. 178 tests pass.
+
+- 2026-12-01: the answer-v1 eval loop had stopped on 2026-11-29 at 22:32 (no process
+  left): baseline, hybrid, rerank-cohere fully scored; hybrid-rerank scored, no
+  scorecard; graph-local 14 of 36 scores. Outputs committed as the last v1 record.
+  `served-prompt` committed and rebased onto master; worktrees `../sage-served` and
+  `../sage-langfuse` removed (`langfuse-tracing` stays a branch, PR #5 open). One
+  checkout again. Next: merge `served-prompt`, re-run evals under answer-v2 (tell Alp
+  the LLM call count first).
 
 ## Blocked
 
@@ -206,8 +306,8 @@ learning trail.
 2. Score the contextual arms against the same generator and judge.
 3. Alp labels ~20 more multi-hop questions: with 4 of 36, a GraphRAG win cannot show up
    in the scorecard. (Labeling is never delegated, see `decisions.md`.)
-4. Native hybrid in Qdrant (sparse vectors with IDF + dense HNSW in one collection);
-   the in-memory `rank_bm25` index rebuilds per process.
+4. Done 2026-12-25: native hybrid in Qdrant (sparse vectors with IDF + dense in one
+   collection).
 5. Neo4j graph from doc structure first (page links, heading tree, class mentions,
    zero LLM cost), LLM entity extraction as the paid comparison arm; each graph strategy
    stands alone (fusion with RRF optional). Design record: `graph.md` (decision nodes G1-G15).
