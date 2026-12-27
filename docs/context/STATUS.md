@@ -1,13 +1,13 @@
 # Status - sage
 
-Last updated: 2026-12-25
+Last updated: 2026-12-27
 
 ## Current focus
 
 Turning sage into a showcase (decided 2026-11-09): hybrid retrieval (BM25 sparse + HNSW
-dense in Qdrant) plus GraphRAG on Neo4j, fused with the hand-written RRF. **Cloudflare
-hosting is deferred**: develop locally, free services only. First unblock evals, since
-every retrieval change has to be scored to count.
+dense in Qdrant) plus GraphRAG on Neo4j, fused with the hand-written RRF. **Since 2026-12-27
+Alp wants it hosted on Cloudflare**, Atlas in front and sage behind it (`hosting.md`). Every
+retrieval change has to be scored to count.
 
 Alp, 2026-11-10: tired of the project stalling on the baseline score since August. Evals
 run in the background and must not block feature work. Same day he decided the corpus
@@ -239,6 +239,16 @@ learning trail.
   already finds 99.7% of the facts on the tuning half.
 - RAGAS scores (faithfulness, relevancy) were not re-run: every arm needs about 290 LLM
   calls under answer-v2. `compare.md` still shows July-corpus rows.
+
+## State 2026-12-27
+
+- `cloud-hybrid` (which contains `served-prompt`) goes to master with the README rewritten
+  around the served `focused` strategy. `.env.example` now sets up that same stack; before, it
+  switched on Cohere reranking and failed without a Cohere key.
+- PR #5 (`langfuse-tracing`) stays open. It is based on `graph-entity` and has to be rebased on
+  the new master.
+- The live app was checked with two questions against Qdrant Cloud: cited answers in 10 to 14 s.
+- Next: Cloudflare. Waiting on Alp for `wrangler login` and the paid plan (`hosting.md`).
 
 ## Alp's goals, 2026-11-29 (in this order)
 
